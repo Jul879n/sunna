@@ -94,6 +94,8 @@ impl AppWindow {
         let folder = if big { folder_beside(&title, &folder) } else { folder };
         let status = addr.as_deref().and_then(|a| self.model.status(a));
         let zoomed = self.model.active_tab().is_some_and(|t| t.zoomed.as_deref() == Some(pane.as_str()));
+        // Zooming needs a neighbor to hide: a lone pane has nothing to expand into.
+        let can_zoom = zoomed || self.model.active_tab().is_some_and(|t| t.root.panes().len() > 1);
         let focused = self.focused_pane.as_deref() == Some(pane.as_str());
         let muted = tone("muted");
         let group = SharedString::from(format!("pane-head-{pane}"));
@@ -171,7 +173,7 @@ impl AppWindow {
             .group_hover(group, |s| s.opacity(1.0))
             .child(button("ph-r", SPLIT_RIGHT, i18n::t("menu.split_right"), "pane.split", json!({ "direction": "right", "pane": pane })))
             .child(button("ph-d", SPLIT_DOWN, i18n::t("menu.split_down"), "pane.split", json!({ "direction": "down", "pane": pane })))
-            .child(button("ph-z", if zoomed { UNZOOM } else { ZOOM }, i18n::t(if zoomed { "pane.unzoom" } else { "menu.zoom" }), "pane.zoom", json!({ "pane": pane })))
+            .when(can_zoom, |b| b.child(button("ph-z", if zoomed { UNZOOM } else { ZOOM }, i18n::t(if zoomed { "pane.unzoom" } else { "menu.zoom" }), "pane.zoom", json!({ "pane": pane }))))
             .child(button("ph-x", CLOSE, i18n::t("menu.close"), "pane.close", json!({ "pane": pane })));
         head.child(buttons).into_any_element()
     }
