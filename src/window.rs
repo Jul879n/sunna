@@ -2466,7 +2466,10 @@ impl AppWindow {
                 (model::Alert::Blocked, _) => crate::i18n::t("agents.needs_you"),
                 (model::Alert::Done, _) => crate::i18n::t("agents.done"),
             };
-            crate::os_notify::notify(&title, place.as_deref(), &state);
+            // The system's notification replaces the in-app toast; the toast stays only where there is none.
+            if crate::os_notify::notify(&title, place.as_deref(), &state) {
+                return;
+            }
         }
         let notification = json!({
             "title": title, "body": place, "level": level,

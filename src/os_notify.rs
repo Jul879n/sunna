@@ -1,24 +1,24 @@
-//! System notifications for agent alerts, next to the in-app toast: the person may be in another
-//! app. macOS goes through `osascript`, Linux through `notify-send`; the text travels as
+//! System notifications for agent alerts, in place of the in-app toast. macOS goes through `osascript`, Linux through `notify-send`; the text travels as
 //! arguments, never inside a script. Windows has none. Off the UI thread, best effort.
 
 /// Shows a system notification: `title` (who and what happened), `subtitle` (where) and `body`
-/// (the agent's state). Inside the app bundle macOS shows Sunna's own name and icon.
-pub fn notify(title: &str, subtitle: Option<&str>, body: &str) {
+/// (the agent's state). Inside the app bundle macOS shows Sunna's own name and icon. False when there
+/// is no way to show one here (the caller keeps its in-app toast).
+pub fn notify(title: &str, subtitle: Option<&str>, body: &str) -> bool {
     if cfg!(test) || crate::envx::var_os("APP_NO_SOUND").is_some() || crate::envx::var_os("APP_NO_NOTIFY").is_some() {
-        return;
+        return false;
     }
     #[cfg(target_os = "macos")]
     if bundled() && native(title, subtitle.unwrap_or_default(), body) {
-        return;
+        return true;
     }
     let body = [subtitle.unwrap_or_default(), body].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
     let title = title.to_owned();
+    let Some(mut cmd) = command(&title, &body) else { return false };
     std::thread::spawn(move || {
-        if let Some(mut cmd) = command(&title, &body) {
-            let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-        }
+        let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     });
+    true
 }
 
 /// Only the installed `.app` has an identity for the notification center; a bare binary doesn't.

@@ -1155,8 +1155,8 @@ What's about the user, never a look:
 - `notifications` also takes `bell` (default `false`: a terminal's BEL raises a toast
   that goes there and the "needs you" sound) and `suppress_when_focused` (default
   `true`: no toast for the terminal in front; `false` shows it anyway) and `system`
-  (default `true`: the same alert also as a system notification on macOS and Linux,
-  for when you are in another app; `false` keeps it in the app).
+  (default `true`: the alert is a system notification on macOS and Linux instead of
+  the in-app toast, which stays where there is none; `false` keeps the toast).
 - `pane_scrollbars`: `false` hides the scroll position thumb at a terminal
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and

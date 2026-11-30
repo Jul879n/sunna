@@ -1479,7 +1479,7 @@
   "settings.notif_bell": "Campana del terminal",
   "settings.notif_bell_about": "Un terminal que suena su campana (BEL) muestra un aviso y reproduce el sonido de «lo necesita».",
   "settings.notif_system": "Notificaciones del sistema",
-  "settings.notif_system_about": "La misma alerta también como notificación del sistema, para cuando está en otra aplicación.",
+  "settings.notif_system_about": "La alerta sale como notificación del sistema en vez del aviso dentro de la app. Apagado: el aviso de la app.",
   "settings.notif_suppress": "Silenciar lo que está mirando",
   "settings.notif_suppress_about": "Sin aviso para el terminal que tiene delante en la ventana que usa. Apagado: se muestran igual.",
   "settings.window_heading": "Ventana",
