@@ -1,5 +1,10 @@
 # Sunna changelog
 
+## [0.1.18] - 2026-11-30
+
+### New
+- A known agent without a report counts as an idle agent.
+
 ## [0.1.17] - 2026-11-30
 
 ### New
