@@ -1,5 +1,10 @@
 # Sunna changelog
 
+## [0.1.20] - 2026-11-30
+
+### Fixed
+- Controls that did nothing (zoom with one pane, bot palette entries, sidebar toggle, check for updates).
+
 ## [0.1.19] - 2026-11-30
 
 ## [0.1.18] - 2026-11-30
