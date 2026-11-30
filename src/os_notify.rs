@@ -47,9 +47,28 @@ fn native(title: &str, subtitle: &str, body: &str) -> bool {
             return false;
         }
         let _: () = msg_send![c, deliverNotification: &*n];
+        // It would sit in the notification center until dismissed: take it back after a while.
+        let held = Held(n, c);
+        std::thread::spawn(move || {
+            std::thread::sleep(SHOWN);
+            let held = held;
+            // Same center and notification that were delivered; both are kept alive by `held`.
+            let _: () = msg_send![held.1, removeDeliveredNotification: &*held.0];
+        });
     }
     true
 }
+
+/// How long a system notification stays before it is removed on its own.
+#[cfg(target_os = "macos")]
+const SHOWN: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The delivered notification and its center, moved to the thread that removes it.
+#[cfg(target_os = "macos")]
+struct Held(objc2::rc::Retained<objc2::runtime::AnyObject>, *mut objc2::runtime::AnyObject);
+// SAFETY: the center is a process-wide singleton and the notification is only read; they are used from one thread.
+#[cfg(target_os = "macos")]
+unsafe impl Send for Held {}
 
 #[cfg(target_os = "macos")]
 fn command(title: &str, body: &str) -> Option<std::process::Command> {
