@@ -2,7 +2,7 @@ name: Auto version
 
 # Every push to master raises the patch version, writes its CHANGELOG section from the
 # conventional commits since the last tag, and tags it: the tag starts release.yml.
-# RELEASE_TOKEN (a personal access token with contents:write) is needed: a tag pushed with
+# RELEASE_TOKEN (a personal access token with contents:write) is optional: a tag pushed with
 # the default token does not start other workflows.
 
 on:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
       - name: Raise the version
         id: bump
         run: echo "version=$(scripts/bump-version)" >> "$GITHUB_OUTPUT"

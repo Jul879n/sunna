@@ -58,6 +58,330 @@ Move a space to a position (1 = first).
 | `id` | yes |
 | `index` | yes |
 
+## `space.status`
+
+Set where a space is in its work: todo, in_progress, in_review or done (todo is the default). The sidebar groups by it when Group by is Status; it is kept in shared() (space.status).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `status` | yes |
+
+## `space.pin`
+
+Pin a space to the Pinned section at the top of the sidebar (pinned true) or unpin it (false); kept in shared() (space.pinned).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `pinned` | yes |
+
+## `space.read`
+
+Mark a space read (read true) or unread (false): an unread space shows a dot on its row until it is shown. Kept in shared() (space.unread).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `read` | yes |
+
+## `space.open_in`
+
+Open a space's folder (this computer's only) with app: "folder" (the file manager, default), "terminal", or one of the apps its Open in menu lists (editors found on this computer and Settings > General > Open in apps; macOS: the app's name, elsewhere its command).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `app` | no |
+
+## `space.copy`
+
+Copy to the clipboard what of a space: path (default; its folder now), name (that folder's name), branch, id (the space's) or core (the core session that keeps it).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `what` | no |
+
+## `space.details`
+
+Edit a space's details: its name (as space.rename) and a note shown as the tooltip of its row (empty: no note; kept in shared() space.notes). With neither, a person gets the Edit details dialog.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `name` | no |
+| `note` | no |
+
+## `space.remove`
+
+Remove a git worktree's space and its folder (git worktree remove; uncommitted changes go with it; the branch is kept). Never the repo's main checkout or a plain folder (space.close). Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `confirmed` | no |
+
+## `project.add`
+
+Add projects. With folders (a list of paths), a space is opened for each one, no picker. For a person, step menu (default; the three ways), browse (a folder picker that takes several folders, then space.new for each), clone (the Clone from URL dialog) or create (the Create a new project dialog). A script adds a project with space.new and a folder.
+
+| Argument | Required |
+|---|---|
+| `step` | no |
+| `folders` | no |
+
+## `project.icon`
+
+Set a project's icon in the sidebar from an image file (png, jpg, svg, webp or gif; copied to project-icons/ and kept in shared() project.icons), or clear true for the automatic one. A person without file picks one.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `file` | no |
+| `clear` | no |
+
+## `project.hide`
+
+Hide a project from the sidebar (hidden true) or show it again (false); kept in shared() (space.hidden). The project of the shown space never hides.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `hidden` | yes |
+
+## `project.open_in`
+
+Open a project's folder (its repo's main checkout) with app, as space.open_in.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `app` | no |
+
+## `project.copy`
+
+Copy a project's folder (its repo's main checkout) to the clipboard.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+
+## `project.remove`
+
+Close every space of a project and end their terminals; the folders stay. Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `confirmed` | no |
+
+## `worktree.new`
+
+Open the New worktree dialog for a space (the active one by default).
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+
+## `worktree.open`
+
+Open the Open worktree dialog (the repo's checkouts) for a space (the active one by default).
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+
+## `worktree.cleanup`
+
+Open the worktree cleanup dialog (merged, unchanged, bot ones) for a space's repo (the active one by default).
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+
+## `cleanup.run`
+
+Clean up spaces now by the rules of Settings > Git and spaces (merged branches, unchanged ones, finished bot runs): removes the worktree checkouts on this computer that the rules allow, never the main checkout, a pinned space, one with a working agent or uncommitted changes. A person is shown the list first unless confirmed; the result goes to shared() cleanup.log.
+
+| Argument | Required |
+|---|---|
+| `confirmed` | no |
+
+## `bot.new`
+
+Make a bot (a folder bots/<name> with SOUL.md and bot.json) from a template (pr-review, ci-failures, release-notes, issue-triage, docs-sync, daily-summary, day-plan or blank, the default); schedules and GitHub bots start switched off.
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+| `template` | no |
+| `agent` | no |
+| `folder` | no |
+| `yolo` | no |
+
+## `bot.run`
+
+Start a bot's agent now (the precheck is ignored; refused at its daily limit or while its last run is still working).
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+
+## `bot.enable`
+
+Switch a bot on (on true, default) or off (false); a switched-off bot runs only with bot.run.
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+| `on` | no |
+
+## `bot.delete`
+
+Delete a bot's folder (its SOUL.md, bot.json and history). Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+| `confirmed` | no |
+
+## `project.worktree`
+
+Open the New worktree dialog for a git project.
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+
+## `project.move`
+
+Put a project at a position (1 = first) of the group `group` (a group id) or, without it, of the projects that are in no group; it leaves the group it was in, and the sidebar's project order becomes Manual. Kept in shared() (sidebar.groups, sidebar.project_keys).
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `index` | yes |
+| `group` | no |
+
+## `group.new`
+
+Make a project group (a folder in the sidebar) holding the project `key`; name (the project's by default; a person is asked) and color (ansi6, ansi3, ansi4, ansi5, ansi2 or ansi1; the least used by default). Answers {group}. Kept in shared() (sidebar.groups).
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `name` | no |
+| `color` | no |
+
+## `group.rename`
+
+Rename a project group (a person is asked); names are unique ignoring case.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `name` | yes |
+
+## `group.color`
+
+Set a project group's color: ansi6, ansi3, ansi4, ansi5, ansi2 or ansi1.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `color` | yes |
+
+## `group.delete`
+
+Delete a project group; its projects go back to the list and no space is closed. Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `confirmed` | no |
+
+## `group.move`
+
+Put a project last in the group `group`, or out of every group (group "" or missing).
+
+| Argument | Required |
+|---|---|
+| `key` | yes |
+| `group` | no |
+
+## `group.reorder`
+
+Put a project group at a position (1 = first) among the groups.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `index` | yes |
+
+## `group.refresh`
+
+Read the git state and the icons of a group's projects again.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+
+## `space.parent`
+
+Make a space the child of another (parent, a space id) so the sidebar nests it under it, or free it (parent "" or missing). A space can't descend from itself. Kept in shared() (space.parents).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `parent` | no |
+
+## `space.worktree`
+
+Open the New worktree dialog from a git space: the worktree it makes starts from that space's branch and becomes its child (the dialog's «Create from this space» switch).
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+
+## `machine.rename`
+
+Give a machine (hc machine ls) a new name here (asks the person when no name).
+
+| Argument | Required |
+|---|---|
+| `machine` | yes |
+| `name` | no |
+
+## `machine.check`
+
+Look at the machines again and say how this one is (connected, unreachable, needs login...).
+
+| Argument | Required |
+|---|---|
+| `machine` | yes |
+
+## `machine.remove`
+
+Forget a machine (hc machine rm): its terminals keep running there. Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `machine` | yes |
+| `confirmed` | no |
+
+## `sidebar.menu`
+
+Open a sidebar context menu at the pointer: kind space (id; dev true adds the Developer submenu), project (key) or machine (machine).
+
+| Argument | Required |
+|---|---|
+| `kind` | yes |
+| `id` | no |
+| `key` | no |
+| `machine` | no |
+| `dev` | no |
+
 ## `tab.new`
 
 Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new).
@@ -75,7 +399,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals.
+Close a tab and end its terminals. A space's last tab: from a key or click it is replaced by a new terminal tab (the space stays); from a script it closes the space (asks first unless confirmed). With `confirm_close_running` a person is asked before ending a running program.
 
 | Argument | Required |
 |---|---|
@@ -115,10 +439,74 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.close`
 
-Close a pane and end its terminal.
+Close a pane and end its terminal (a file editor with unsaved changes asks first unless confirmed).
 
 | Argument | Required |
 |---|---|
+| `pane` | no |
+| `confirmed` | no |
+
+## `file.open`
+
+Open a file in the editor, in its own tab (or show the tab that already has it). path: absolute, or relative to the space's folder; line (1 is the first) puts the cursor there; on: the machine the file is on (default the space's machine; empty string: this computer; files on another machine open read only); space: default the shown one. Binary and over 1 MiB files show why they can't be edited. focus false opens the tab without showing it.
+
+| Argument | Required |
+|---|---|
+| `path` | yes |
+| `line` | no |
+| `on` | no |
+| `space` | no |
+| `focus` | no |
+
+## `file.goto`
+
+Toggle Go to file: fuzzy search by name over the files of the focused pane's project (ripgrep, else git ls-files, else find; .git, node_modules and target are never listed; at most 60000 files), recent ones first; Enter opens the file with file.open, Esc closes; calling again closes it.
+
+No arguments.
+
+## `editor.save`
+
+Write a file editor's text to its file (default: the focused pane). It refuses when the file changed on disk since it was read, unless force is true (overwrite). Files on another machine are read only.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
+| `force` | no |
+
+## `editor.save_close`
+
+Save every file editor with unsaved changes (only `panes` when given), then run `then` ({name, args}, as confirmed). If a file can't be saved (it changed on disk, a write error) nothing runs and that file is shown. What the unsaved-changes dialog's Save and close does.
+
+| Argument | Required |
+|---|---|
+| `then` | yes |
+| `panes` | no |
+
+## `editor.preview`
+
+Show a markdown file in the editor as formatted text or as source again (default: the focused pane; on true/false sets it instead of switching).
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
+| `on` | no |
+
+## `editor.reload`
+
+Read a file editor's file again, dropping what wasn't saved (asks first unless confirmed).
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
+| `confirmed` | no |
+
+## `editor.goto`
+
+Put the cursor of a file editor (default: the focused pane) on a line (1 is the first).
+
+| Argument | Required |
+|---|---|
+| `line` | yes |
 | `pane` | no |
 
 ## `terminal.open`
@@ -131,6 +519,48 @@ Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the 
 | `folder` | no |
 | `place` | no |
 | `name` | no |
+
+## `terminal.quick`
+
+Type a quick command (Settings > Terminal > Quick commands, kept in shared() quick_commands) into the focused terminal; it runs at once unless the command has enter off.
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+
+## `quick.set`
+
+Make or replace a quick command: name, command, enter (default true: press Enter after typing it) and old (the name it had, to rename it).
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+| `command` | yes |
+| `enter` | no |
+| `old` | no |
+
+## `quick.edit`
+
+Open the dialog that makes a quick command, or edits the one called name.
+
+| Argument | Required |
+|---|---|
+| `name` | no |
+
+## `quick.delete`
+
+Delete a quick command. Asks first unless confirmed.
+
+| Argument | Required |
+|---|---|
+| `name` | yes |
+| `confirmed` | no |
+
+## `terminal.float`
+
+Show or hide the floating terminal: a shell in a window over the work area that keeps its session while hidden (it starts in the focused terminal's folder the first time).
+
+No arguments.
 
 ## `terminal.keep`
 
@@ -174,6 +604,46 @@ End a terminal and its sub-agents.
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
+
+## `sidebar.collapse_all`
+
+Fold every project (and Pinned or state heading) of the sidebar; when they are all folded, open them all.
+
+No arguments.
+
+## `sidebar.reveal_current`
+
+Show the selected space in the sidebar: open what folds it and scroll to it.
+
+No arguments.
+
+## `sidebar.focus`
+
+Give the keyboard to the sidebar's list of spaces (the sidebar must be showing): arrows, Home and End move its cursor, Enter shows the space, the menu key or Shift+F10 opens its menu.
+
+No arguments.
+
+## `sidebar.view`
+
+How the sidebar lists spaces: group_by none, status, pr or project (default); sort_by name, agents, recent, project or manual (default); project_order manual (default) or recent. Kept in shared() (sidebar.group_by, sidebar.sort_by, sidebar.project_order).
+
+| Argument | Required |
+|---|---|
+| `group_by` | no |
+| `sort_by` | no |
+| `project_order` | no |
+
+## `sidebar.filter`
+
+Filter the sidebar's spaces: hide_idle (nothing running or written for 30 minutes), hide_default_branch (main, master, trunk), hide_bots (spaces listed in shared() space.bot_made), projects (a list of project keys to show), clear true (no filters). Kept in shared() (sidebar.filters).
+
+| Argument | Required |
+|---|---|
+| `hide_idle` | no |
+| `hide_default_branch` | no |
+| `hide_bots` | no |
+| `projects` | no |
+| `clear` | no |
 
 ## `space.select`
 
@@ -498,6 +968,18 @@ Toggle the keys dialog.
 
 No arguments.
 
+## `app.notify`
+
+Show a notification (a toast at the bottom right with a close button): title, body, level (info, success, warning or error), action ({name, args}, run when it is clicked) and timeout in ms. At most four show at once; the others wait.
+
+| Argument | Required |
+|---|---|
+| `title` | yes |
+| `body` | no |
+| `level` | no |
+| `action` | no |
+| `timeout` | no |
+
 ## `app.welcome`
 
 Show the welcome again.
@@ -527,7 +1009,7 @@ No arguments.
 
 ## `app.settings`
 
-Open the settings (section: look, layout, general, agents, keyboard, machines, alerts, updates, privacy).
+Open the settings (section: look, general, git, agents, terminal, editor, keyboard, machines, alerts, updates, privacy, mods; an unknown one opens the first).
 
 | Argument | Required |
 |---|---|
@@ -593,9 +1075,11 @@ No arguments.
 
 ## `app.quit`
 
-Quit (macOS).
+Quit (macOS). Files edited and not saved ask first unless confirmed.
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `confirmed` | no |
 
 ## `app.hide`
 
@@ -617,9 +1101,11 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window (on Linux, quits). Files edited and not saved ask first unless confirmed.
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `confirmed` | no |
 
 ## `window.minimize`
 
