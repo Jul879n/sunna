@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: auto-version
@@ -41,3 +42,8 @@ jobs:
           git commit -m "chore: release v${{ steps.bump.outputs.version }}"
           git tag "v${{ steps.bump.outputs.version }}"
           git push origin HEAD:master "v${{ steps.bump.outputs.version }}"
+      - name: Publish the release
+        # The tag was pushed with the default token, which starts no workflow: dispatch it.
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: gh workflow run fork-release.yml --ref master -f tag="v${{ steps.bump.outputs.version }}"
