@@ -2461,7 +2461,12 @@ impl AppWindow {
             model::Alert::Done => (crate::i18n::tf("rs.window.name_finished", &[("name", &name)]), "info"),
         };
         if notifications.system {
-            crate::os_notify::notify(&title, place.as_deref());
+            let state = match (alert, self.model.agents.get(addr).and_then(|a| a.word.as_deref())) {
+                (model::Alert::Blocked, Some("error")) => crate::i18n::t("agents.error"),
+                (model::Alert::Blocked, _) => crate::i18n::t("agents.needs_you"),
+                (model::Alert::Done, _) => crate::i18n::t("agents.done"),
+            };
+            crate::os_notify::notify(&title, place.as_deref(), &state);
         }
         let notification = json!({
             "title": title, "body": place, "level": level,
