@@ -1,5 +1,16 @@
 # Sunna changelog
 
+## [0.1.22] - 2026-11-30
+
+### New
+- The system notification replaces the in-app toast.
+- System notifications go through the notification center with sunna's name and icon, and carry the agent state.
+- Stopfailure reports error and agent alerts also show as system notifications.
+- Sidebar agents show tab name and a state icon per status, and claude hooks report through the parent tty.
+
+### Fixed
+- System notifications remove themselves after 8 seconds.
+
 ## [0.1.21] - 2026-11-30
 
 ## [0.1.20] - 2026-11-30
