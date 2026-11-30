@@ -151,7 +151,7 @@ Take a terminal's pane away and disable core keep; it keeps running (a sub-agent
 
 ## `terminal.right_click`
 
-Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: "program" or "menu" (Herdr's, the default). Shift+right-click is always the menu.
+Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: "program" or "menu" (Sunna's, the default). Shift+right-click is always the menu.
 
 | Argument | Required |
 |---|---|
@@ -160,7 +160,7 @@ Where right-clicks in a terminal (default: the focused one) go when its program 
 
 ## `terminal.pin`
 
-Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every Herdr client shows them, and end with it.
+Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every Sunna client shows them, and end with it.
 
 | Argument | Required |
 |---|---|
@@ -328,7 +328,7 @@ No arguments.
 
 ## `terminal.scroll`
 
-Scroll a terminal's view of its history (default: the focused one). Give exactly one of: lines (a whole number; negative goes up, toward history), pages (a number, fractions allowed; one page is the terminal's rows), to: "top" (oldest history) or "bottom" (the live screen). This scrolls Herdr's view, not the program.
+Scroll a terminal's view of its history (default: the focused one). Give exactly one of: lines (a whole number; negative goes up, toward history), pages (a number, fractions allowed; one page is the terminal's rows), to: "top" (oldest history) or "bottom" (the live screen). This scrolls Sunna's view, not the program.
 
 | Argument | Required |
 |---|---|
@@ -435,7 +435,7 @@ Hide a layout node.
 
 ## `layout.move`
 
-Move a layout node before or after another (a Herdr layout is copied to my-<name> first).
+Move a layout node before or after another (a Sunna layout is copied to my-<name> first).
 
 | Argument | Required |
 |---|---|
@@ -535,13 +535,13 @@ Open the settings (section: look, layout, general, agents, keyboard, machines, a
 
 ## `app.check_updates`
 
-Look for a newer Herdr and herdr-core now.
+Look for a newer Sunna and Sunna Core now.
 
 No arguments.
 
 ## `app.update_core`
 
-Update herdr-core to its latest release of this generation; terminals keep running.
+Update Sunna Core to its latest release of this generation; terminals keep running.
 
 No arguments.
 
@@ -587,7 +587,7 @@ No arguments.
 
 ## `app.update`
 
-Restart into the update Herdr downloaded (your terminals keep running).
+Restart into the update Sunna downloaded (your terminals keep running).
 
 No arguments.
 
@@ -633,4 +633,4 @@ Maximize the window, or back.
 
 No arguments.
 
-[Back to Herdr](../README.md)
+[Back to Sunna](../README.md)

@@ -2348,7 +2348,7 @@ impl AppWindow {
             });
             let action = resume_action(rec, key.as_deref(), enabled, self.resumed.contains(addr));
             if action != ResumeAction::Nothing {
-                let current = rec.pointer("/labels/herdr.agent").and_then(Value::as_str).unwrap_or("").to_owned();
+                let current = crate::labels::text(rec, "agent").unwrap_or("").to_owned();
                 work.push((addr.clone(), action, Some(current)));
             }
         }
@@ -2359,17 +2359,17 @@ impl AppWindow {
                 ResumeAction::Label(k) => {
                     // The agent runs again: a later loss may be resumed anew.
                     self.resumed.remove(&addr);
-                    (json!({ "herdr.agent": k, "herdr.agent_pid": pid }), None)
+                    (json!({ "sunna.agent": k, "sunna.agent_pid": pid }), None)
                 }
-                ResumeAction::Clear => (json!({ "herdr.agent": "", "herdr.agent_pid": "" }), None),
+                ResumeAction::Clear => (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), None),
                 ResumeAction::Resume => match crate::programs::launch(current.as_deref().unwrap_or(""), true) {
                     Some(argv) => {
                         self.resumed.insert(addr.clone());
-                        (json!({ "herdr.agent": "", "herdr.agent_pid": "" }), Some(sh_line(&argv)))
+                        (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), Some(sh_line(&argv)))
                     }
                     None => {
                         tracing::debug!("{addr}: {:?} has no resume arguments any more", current);
-                        (json!({ "herdr.agent": "", "herdr.agent_pid": "" }), None)
+                        (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), None)
                     }
                 },
             };
@@ -5479,14 +5479,14 @@ enum ResumeAction {
     Nothing,
 }
 
-/// What to do about one terminal's remembered agent (`herdr.agent`).
+/// What to do about one terminal's remembered agent (`sunna.agent`).
 /// `key`: the resumable agent in its foreground now; `already`: resumed this run.
 fn resume_action(rec: &Value, key: Option<&str>, enabled: bool, already: bool) -> ResumeAction {
-    let label = |name: &str| rec.pointer(&format!("/labels/{name}")).and_then(Value::as_str).unwrap_or("");
-    let current = label("herdr.agent");
+    let label = |name: &str| crate::labels::text(rec, name).unwrap_or("");
+    let current = label("agent");
     let pid = rec["pid"].as_u64().map(|n| n.to_string()).unwrap_or_default();
     match key {
-        Some(k) if k != current || label("herdr.agent_pid") != pid => ResumeAction::Label(k.to_owned()),
+        Some(k) if k != current || label("agent_pid") != pid => ResumeAction::Label(k.to_owned()),
         Some(_) => ResumeAction::Nothing,
         None if current.is_empty() => ResumeAction::Nothing,
         // Core hasn't said what runs in it yet (a terminal being recovered).
@@ -5496,7 +5496,7 @@ fn resume_action(rec: &Value, key: Option<&str>, enabled: bool, already: bool) -
         // on its own leaves the same process behind.
         // Its resume is being sent (or retried): leave the labels for that.
         None if already => ResumeAction::Nothing,
-        None if enabled && label("herdr.agent_pid") != pid => ResumeAction::Resume,
+        None if enabled && label("agent_pid") != pid => ResumeAction::Resume,
         None => ResumeAction::Clear,
     }
 }
