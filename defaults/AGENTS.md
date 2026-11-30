@@ -1425,7 +1425,7 @@ the person's language and `locale()` names it.
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused; "done" turns "idle"
+  `agents()` (status, word (the agent's own word: `error` is `blocked` in status), app, space, tab, pinned, focused; "done" turns "idle"
   once someone looks at it on any Sunna client), `terminals()`
   (every core terminal), `focused()`, `layout()`, `theme()` and `style()` (the theme's `style` block, `radius` 6 if unset; every color by
   name: background (the terminals', cards), canvas (behind cards), chrome

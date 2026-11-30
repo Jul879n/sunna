@@ -32,6 +32,7 @@
   "add-project.url_invalid": "That is not a Git URL. Use https://…, ssh://…, git@host:owner/repo or owner/repo.",
   "agents.agents": "Agents",
   "agents.done": "Done",
+  "agents.error": "Error",
   "agents.grouped_by_space": "Grouped by space",
   "agents.idle": "Idle",
   "agents.needs_you": "Needs you",

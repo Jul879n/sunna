@@ -1982,7 +1982,7 @@ impl AppWindow {
                     agents.push(json!({
                         "address": addr, "pane": p.id, "space": pr.id, "space_name": m.space_name(pr, &home),
                         "tab": ctx.id, "tab_index": ci + 1, "tab_name": Model::tab_name(pr, ctx),
-                        "status": status, "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title.unwrap_or_default(),
+                        "status": status, "word": a.and_then(|a| a.word.clone()), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title.unwrap_or_default(),
                         "seq": a.map(|a| a.seq).unwrap_or(0),
                         "pinned": self.live.get(addr).and_then(|r| crate::labels::text(r, "pinned")).is_some_and(|v| !v.is_empty()),
                         "focused": m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str()),
@@ -2260,6 +2260,9 @@ impl AppWindow {
             obj.insert("status".into(), word);
             obj.insert("program".into(), program_of(&report, running_argv(obj)));
             obj.insert("report".into(), report);
+            // Read before the title is cleaned: the spinner is what tells a working agent without a report.
+            let spinning = obj.get("title").and_then(Value::as_str).and_then(|t| t.chars().next()).is_some_and(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+            obj.insert("spinning".into(), spinning.into());
             // As the panes show it: a spinning title would change every listing.
             if let Some(title) = obj.get("title").and_then(Value::as_str).map(|t| crate::terminal::shown_title(t).into_owned()) {
                 obj.insert("title".into(), title.into());
@@ -5765,7 +5768,7 @@ fn inferred_word(rec: &Value) -> Option<String> {
     let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str);
     let argv: Vec<String> = rec.as_object().and_then(running_argv).and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
     crate::programs::agent_key(app, &argv)?;
-    let spinning = rec.get("title").and_then(Value::as_str).and_then(|t| t.chars().next()).is_some_and(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+    let spinning = rec.get("spinning").and_then(Value::as_bool).unwrap_or(false);
     Some(if spinning { "working" } else { "idle" }.to_owned())
 }
 
@@ -6073,7 +6076,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn a_known_agent_without_a_report_counts_by_its_title() {
-        let rec = |title: &str, argv: &str| json!({ "title": title, "foreground": { "argv": [argv] } });
+        let rec = |title: &str, argv: &str| json!({ "title": title, "spinning": title.starts_with('\u{2802}'), "foreground": { "argv": [argv] } });
         assert_eq!(inferred_word(&rec("\u{2802} fix bug", "claude")).as_deref(), Some("working"));
         assert_eq!(inferred_word(&rec("\u{2733} fix bug", "claude")).as_deref(), Some("idle"));
         assert_eq!(inferred_word(&rec("", "zsh")), None);
