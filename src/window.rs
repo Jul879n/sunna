@@ -2289,7 +2289,7 @@ impl AppWindow {
         let visible: HashSet<String> = self.visible_addresses().into_iter().collect();
         let mut alerts = Vec::new();
         for (addr, rec) in &self.live {
-            let word = rec.get("status").and_then(Value::as_str).map(str::to_owned);
+            let word = rec.get("status").and_then(Value::as_str).map(str::to_owned).or_else(|| inferred_word(rec));
             let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
             let looking = visible.contains(addr) && self.window_active;
             // What is in front needs no alert, unless the person asked to hear it anyway.
@@ -5749,6 +5749,17 @@ fn adoptable(record: &Value, space: &str, tab: Option<&str>, machine: Option<&st
         && labeled_tab == tab.map(|t| crate::mirror::local(t, machine))
 }
 
+/// A terminal whose program doesn't report its state still counts as an agent when it runs a
+/// known one: working when its title starts with a spinner (Claude Code's braille dots), idle
+/// otherwise. The agent's own report (`status`) always wins over this.
+fn inferred_word(rec: &Value) -> Option<String> {
+    let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str);
+    let argv: Vec<String> = rec.as_object().and_then(running_argv).and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+    crate::programs::agent_key(app, &argv)?;
+    let spinning = rec.get("title").and_then(Value::as_str).and_then(|t| t.chars().next()).is_some_and(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+    Some(if spinning { "working" } else { "idle" }.to_owned())
+}
+
 fn program_of(report: &Value, argv: Option<&Value>) -> Value {
     let app = report.get("app").and_then(Value::as_str);
     let argv: Vec<String> = argv.and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
@@ -6049,6 +6060,15 @@ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::upd
 
 #[cfg(test)]
 mod tests {
+    use super::inferred_word;
+    use serde_json::json;
+    #[test]
+    fn a_known_agent_without_a_report_counts_by_its_title() {
+        let rec = |title: &str, argv: &str| json!({ "title": title, "foreground": { "argv": [argv] } });
+        assert_eq!(inferred_word(&rec("\u{2802} fix bug", "claude")).as_deref(), Some("working"));
+        assert_eq!(inferred_word(&rec("\u{2733} fix bug", "claude")).as_deref(), Some("idle"));
+        assert_eq!(inferred_word(&rec("", "zsh")), None);
+    }
     use super::{Closing, closing, start_argv, veil_alpha};
 
     #[test]
