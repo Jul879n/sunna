@@ -7,10 +7,12 @@ use std::path::PathBuf;
 
 const MARK: &str = "# sunna-agent-state";
 /// Hook event → the state it reports.
-const EVENTS: [(&str, &str); 4] = [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("Notification", "blocked"), ("Stop", "idle")];
+const EVENTS: [(&str, &str); 5] = [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("Notification", "blocked"), ("Stop", "idle"), ("StopFailure", "error")];
 
+/// Claude runs hooks with no controlling terminal (`/dev/tty` fails), so the report goes to the
+/// terminal of the hook's parent, Claude itself.
 fn command(state: &str) -> String {
-    format!("printf '\\033]7501;state={state}:app=claude-code\\033\\\\' > /dev/tty 2>/dev/null; true {MARK}")
+    format!("t=$(ps -o tty= -p $PPID 2>/dev/null | tr -d ' '); case \"$t\" in ''|'?'*) ;; *) printf '\\033]7501;state={state}:app=claude-code\\033\\\\' > \"/dev/$t\" 2>/dev/null;; esac; true {MARK}")
 }
 
 fn ours(entry: &Value) -> bool {
@@ -102,6 +104,6 @@ mod tests {
     #[test]
     fn the_command_writes_the_protocol_to_the_terminal() {
         let c = command("working");
-        assert!(c.contains("7501;state=working:app=claude-code") && c.contains("/dev/tty") && c.ends_with(MARK));
+        assert!(c.contains("7501;state=working:app=claude-code") && c.contains("ps -o tty=") && c.ends_with(MARK));
     }
 }

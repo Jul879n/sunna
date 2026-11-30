@@ -37,6 +37,8 @@ const FOLDER_PLUS: &[u8] = chrome_icon!("folder-plus");
 const SERVER: &[u8] = chrome_icon!("server");
 const MONITOR: &[u8] = chrome_icon!("monitor");
 const SPINNER: &[u8] = chrome_icon!("spinner");
+const CIRCLE_CHECK: &[u8] = chrome_icon!("circle-check");
+const MESSAGE_CIRCLE_QUESTION: &[u8] = chrome_icon!("message-circle-question");
 const PIN: &[u8] = chrome_icon!("pin");
 const CHECK: &[u8] = chrome_icon!("check");
 const CIRCLE: &[u8] = chrome_icon!("square");
@@ -552,6 +554,23 @@ pub(super) fn space_color(w: &Value) -> Hsla {
 
 fn alpha(color: Hsla, a: f32) -> Hsla {
     Hsla { a, ..color }
+}
+
+/// An agent's state glyph, as Orca draws it: spinner (working), question (needs an answer), solid red dot
+/// (error), check (done), faint dot (idle). `word` is the agent's raw word, which tells error from blocked.
+fn state_mark(address: &str, status: &str, word: Option<&str>) -> AnyElement {
+    let dot = |color: Hsla| div().size(z(7.0)).mx(z(3.0)).flex_none().rounded(r(4.0)).bg(color);
+    let (label, mark): (String, AnyElement) = match (status, word) {
+        ("working", _) => (
+            i18n::t("agents.working"),
+            icon(SPINNER, 12.0, c("working")).mx(z(1.0)).with_animation(SharedString::from(format!("agent-spin-{address}")), Animation::new(Duration::from_millis(900)).repeat(), |s, delta| s.with_transformation(Transformation::rotate(percentage(delta)))).into_any_element(),
+        ),
+        ("blocked", Some("error")) => (i18n::t("agents.error"), dot(c("ansi1")).into_any_element()),
+        ("blocked", _) => (i18n::t("agents.needs_you"), icon(MESSAGE_CIRCLE_QUESTION, 13.0, c("blocked")).into_any_element()),
+        ("done", _) => (i18n::t("agents.done"), icon(CIRCLE_CHECK, 13.0, c("done")).into_any_element()),
+        _ => (i18n::t("agents.idle"), dot(alpha(c("idle"), 0.4)).into_any_element()),
+    };
+    div().id(sid("agent-state", address)).flex_none().tooltip(tip(label)).child(mark).into_any_element()
 }
 
 // The list's view: what is saved, what the commands change -----------------------
@@ -1865,25 +1884,21 @@ impl AppWindow {
         }
         let now = now_ms();
         let changed: HashMap<&str, u64> = items(&row.w, "tabs").iter().map(|t| (text(t, "id"), t.get("changed_at").and_then(Value::as_u64).unwrap_or(0))).collect();
+        let captions = agents::captions(&d.agents, &d.spaces, &d.panes);
         let agent_rows: Vec<AnyElement> = mine
             .iter()
             .map(|a| {
                 let program = &a["program"];
                 let pane = text(a, "pane").to_owned();
                 let status = text(a, "status");
-                let mark: AnyElement = match status {
-                    "working" => icon(SPINNER, 12.0, c("working")).mx(z(1.0)).with_animation(SharedString::from(format!("agent-spin-{}", text(a, "address"))), Animation::new(Duration::from_millis(900)).repeat(), |s, delta| s.with_transformation(Transformation::rotate(percentage(delta)))).into_any_element(),
-                    "blocked" => hf().size(z(14.0)).flex_none().rounded(r(4.0)).bg(alpha(c("blocked"), 0.15)).justify_center().text_size(z(10.5)).font_weight(FontWeight::BOLD).text_color(tone("blocked")).child("!").into_any_element(),
-                    "idle" => div().size(z(7.0)).mx(z(3.0)).flex_none().rounded(r(4.0)).border(z(1.5)).border_color(c("idle")).into_any_element(),
-                    "done" => div().size(z(7.0)).mx(z(3.0)).flex_none().rounded(r(4.0)).bg(c("done")).into_any_element(),
-                    _ => div().size(z(7.0)).mx(z(3.0)).flex_none().into_any_element(),
-                };
+                let mark = state_mark(text(a, "address"), status, opt_text(a, "word"));
                 let glyph: AnyElement = match opt_text(program, "icon") {
                     Some(path) if program["tint"] != false => svg().external_path(mods::app_dir().join(path).to_string_lossy().into_owned()).size(z(14.0)).flex_none().text_color(tone("muted")).into_any_element(),
                     Some(path) => img(mods::app_dir().join(path)).w(z(14.0)).h(z(14.0)).flex_none().into_any_element(),
                     None => div().size(z(14.0)).flex_none().into_any_element(),
                 };
-                let title = Some(text(a, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| text(program, "name")).to_owned();
+                // A tab's name or what the agent says it does; never the terminal's address.
+                let title = captions.get(text(a, "address")).map(|(label, _)| label.as_str()).filter(|t| !t.is_empty() && !t.chars().all(|c| c.is_ascii_digit())).unwrap_or_else(|| text(program, "name")).to_owned();
                 let at = view::What::Agent(pane.clone());
                 let on = stop(&at);
                 ring(track(hf().id(sid("space-agent", text(a, "address"))), &at), on)

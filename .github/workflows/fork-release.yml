@@ -1,5 +1,5 @@
 # Publishes a GitHub release of Sunna for a tag that auto-version just made: builds the app for
-# Linux and macOS (scripts/package, no upstream endpoints) and attaches the tarballs and a
+# Linux and Intel macOS (scripts/package, no upstream endpoints) and attaches the tarballs and a
 # latest.json with every target. The app reads that release to find updates (src/update.rs).
 # A tag pushed with the default token starts no workflows, so auto-version dispatches this one.
 name: fork release
@@ -29,7 +29,6 @@ jobs:
       matrix:
         include:
           - { target: linux-x86_64, runner: ubuntu-22.04 }
-          - { target: macos-aarch64, runner: macos-15 }
           - { target: macos-x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90

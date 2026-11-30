@@ -1154,7 +1154,9 @@ What's about the user, never a look:
   a tray or menu bar icon and GPU acceleration.
 - `notifications` also takes `bell` (default `false`: a terminal's BEL raises a toast
   that goes there and the "needs you" sound) and `suppress_when_focused` (default
-  `true`: no toast for the terminal in front; `false` shows it anyway).
+  `true`: no toast for the terminal in front; `false` shows it anyway) and `system`
+  (default `true`: the alert is a system notification on macOS and Linux instead of
+  the in-app toast, which stays where there is none; `false` keeps the toast).
 - `pane_scrollbars`: `false` hides the scroll position thumb at a terminal
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
@@ -1425,7 +1427,7 @@ the person's language and `locale()` names it.
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused; "done" turns "idle"
+  `agents()` (status, word (the agent's own word: `error` is `blocked` in status), app, space, tab, pinned, focused; "done" turns "idle"
   once someone looks at it on any Sunna client), `terminals()`
   (every core terminal), `focused()`, `layout()`, `theme()` and `style()` (the theme's `style` block, `radius` 6 if unset; every color by
   name: background (the terminals', cards), canvas (behind cards), chrome
