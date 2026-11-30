@@ -1,5 +1,17 @@
 # Sunna changelog
 
+## [0.1.17] - 2026-11-30
+
+### New
+- Sunna branding without beta, github issue feedback, sunna module and labels, mods guide, claude agent hooks.
+- Native add-project menu, multi-folder picker, readable field selection, 32px targets, retry states and tooltips.
+- Native editor, go-to-file, native settings window, orca keys and settings, empty state, rust-first architecture.
+
+### Fixed
+- Generate commands doc from the catalog and let auto-version use the default token.
+- Quote the auto-version job condition so the workflow parses.
+- Ci without windows, regenerated command docs and sunna agent labels.
+
 ## [0.1.16] - 2026-11-16
 
 ### Fixed
