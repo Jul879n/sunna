@@ -3726,7 +3726,13 @@ impl AppWindow {
             },
             "layout.toggle" | "layout.show" | "layout.hide" => {
                 let id = Self::arg(a, "id").unwrap_or_default();
-                let Some(n) = self.chrome.find_mut(id) else { return self.fail(format!("no node {id:?} in the shown layout")) };
+                let Some(n) = self.chrome.find_mut(id) else {
+                    // The sidebar and panel keys exist in every layout; some layouts have neither.
+                    if matches!(id, "sidebar" | "panel") {
+                        return;
+                    }
+                    return self.fail(format!("no node {id:?} in the shown layout"));
+                };
                 n.hidden = match name {
                     "layout.toggle" => !n.hidden,
                     "layout.show" => false,
@@ -3931,6 +3937,9 @@ impl AppWindow {
                 if !open || section.is_some() {
                     // An unknown section falls on the first one.
                     let s = section.as_deref().filter(|s| settings_ui::is_native(s)).unwrap_or(settings_ui::NATIVE_SECTIONS[0]);
+                    if s == "updates" {
+                        crate::update::check_now();
+                    }
                     self.open_native_settings(s, window, cx);
                 }
                 return;

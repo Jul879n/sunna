@@ -91,6 +91,8 @@ const HIDDEN: &[&str] = &[
     "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep", "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
     "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close", "tab.settle", "tab.unsettle", "app.palette", "app.hide", "app.hide_others", "app.show_all",
     "app.theme", "app.settings", "terminal.quick", "quick.set", "quick.edit", "quick.delete",
+    // They need a name the palette can't ask for, or fail while there is nothing to apply.
+    "bot.new", "bot.run", "bot.enable", "bot.delete", "app.update", "app.update_core", "terminal.scroll",
 ];
 
 /// One thing the palette can run.
