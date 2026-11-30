@@ -1478,6 +1478,8 @@
   "settings.trim_margin_about": "Removes the indent all copied lines share, the gutter agents paint.",
   "settings.notif_bell": "Terminal bell",
   "settings.notif_bell_about": "A terminal that rings its bell (BEL) shows a toast and plays the “needs you” sound.",
+  "settings.notif_system": "System notifications",
+  "settings.notif_system_about": "The same alert also as a system notification, for when you are in another app.",
   "settings.notif_suppress": "Silence what you are looking at",
   "settings.notif_suppress_about": "No toast for the terminal in front in the window you are using. Off: they show anyway.",
   "settings.window_heading": "Window",

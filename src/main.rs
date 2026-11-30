@@ -6,6 +6,7 @@
 
 mod agent_hooks;
 mod awake;
+mod os_notify;
 mod badge;
 mod bench;
 mod envx;

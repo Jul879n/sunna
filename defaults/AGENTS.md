@@ -1154,7 +1154,9 @@ What's about the user, never a look:
   a tray or menu bar icon and GPU acceleration.
 - `notifications` also takes `bell` (default `false`: a terminal's BEL raises a toast
   that goes there and the "needs you" sound) and `suppress_when_focused` (default
-  `true`: no toast for the terminal in front; `false` shows it anyway).
+  `true`: no toast for the terminal in front; `false` shows it anyway) and `system`
+  (default `true`: the same alert also as a system notification on macOS and Linux,
+  for when you are in another app; `false` keeps it in the app).
 - `pane_scrollbars`: `false` hides the scroll position thumb at a terminal
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and

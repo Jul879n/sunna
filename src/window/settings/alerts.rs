@@ -15,7 +15,7 @@ pub fn flipped(q: &mut Object, field: &str) {
     let now = n[field].as_bool().unwrap_or(default_of(field));
     n[field] = json!(!now);
     // Gone again once every field is what absent means.
-    if ["enabled", "done", "blocked", "bell", "suppress_when_focused"].iter().all(|k| n[*k].as_bool().unwrap_or(default_of(k)) == default_of(k)) {
+    if ["enabled", "done", "blocked", "bell", "suppress_when_focused", "system"].iter().all(|k| n[*k].as_bool().unwrap_or(default_of(k)) == default_of(k)) {
         q.remove("notifications");
     } else {
         q.insert("notifications".into(), n);
@@ -55,6 +55,7 @@ impl SettingsView {
             .child(row(i18n::t("settings.notif_blocked"), Some(i18n::t("settings.notif_blocked_about")), flag(self, cx, "st-notif-blocked", "blocked")))
             .child(row(i18n::t("settings.notif_bell"), Some(i18n::t("settings.notif_bell_about")), flag(self, cx, "st-notif-bell", "bell")))
             .child(row(i18n::t("settings.notif_suppress"), Some(i18n::t("settings.notif_suppress_about")), flag(self, cx, "st-notif-suppress", "suppress_when_focused")))
+            .child(row(i18n::t("settings.notif_system"), Some(i18n::t("settings.notif_system_about")), flag(self, cx, "st-notif-system", "system")))
             .child(row(i18n::t("settings.notif_test"), Some(i18n::t("settings.notif_test_about")), button("st-notif-test", i18n::t("settings.notif_test_send"), test)))
             .child(controls::gap())
             .child(controls::heading(i18n::t("settings.sounds")))

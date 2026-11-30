@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 const MARK: &str = "# sunna-agent-state";
 /// Hook event → the state it reports.
-const EVENTS: [(&str, &str); 4] = [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("Notification", "blocked"), ("Stop", "idle")];
+const EVENTS: [(&str, &str); 5] = [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("Notification", "blocked"), ("Stop", "idle"), ("StopFailure", "error")];
 
 /// Claude runs hooks with no controlling terminal (`/dev/tty` fails), so the report goes to the
 /// terminal of the hook's parent, Claude itself.

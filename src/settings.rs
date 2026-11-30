@@ -797,11 +797,13 @@ pub struct Notifications {
     pub bell: bool,
     /// No toast for what is on screen in the window in front (the sound still plays). Off: it shows anyway.
     pub suppress_when_focused: bool,
+    /// Also a system notification (macOS, Linux), for when the person is in another app.
+    pub system: bool,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Notifications { enabled: true, done: true, blocked: true, bell: false, suppress_when_focused: true }
+        Notifications { enabled: true, done: true, blocked: true, bell: false, suppress_when_focused: true, system: true }
     }
 }
 

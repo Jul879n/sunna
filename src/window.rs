@@ -2460,6 +2460,9 @@ impl AppWindow {
             model::Alert::Blocked => (crate::i18n::tf("rs.window.name_needs_you", &[("name", &name)]), "error"),
             model::Alert::Done => (crate::i18n::tf("rs.window.name_finished", &[("name", &name)]), "info"),
         };
+        if notifications.system {
+            crate::os_notify::notify(&title, place.as_deref());
+        }
         let notification = json!({
             "title": title, "body": place, "level": level,
             "action": { "name": "agent.focus", "args": { "terminal": addr } },
