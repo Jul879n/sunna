@@ -1,5 +1,10 @@
 # Sunna changelog
 
+## [0.1.23] - 2026-12-01
+
+### New
+- Seen sessions show a faint check, the active branch and its sessions share one card, and the mod store lists herdr mods.
+
 ## [0.1.22] - 2026-11-30
 
 ### New
