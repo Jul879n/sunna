@@ -174,6 +174,7 @@ fn main() {
     update::start();
     telemetry::start(settings::telemetry_setting(&person));
     bench::start();
+    agent_hooks::upgrade();
     if let Err(e) = mods::write_workspace() {
         eprintln!("sunna: cannot write {}: {e}", mods::app_dir().display());
     }

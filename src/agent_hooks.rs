@@ -1,13 +1,20 @@
 //! Claude Code reports its state to Sunna through hooks: each one writes the Program Status
 //! Protocol (`OSC 7501`) to the terminal, which the core turns into `working`, `blocked` or
-//! `idle`. The hooks are ours when their command carries `MARK`; anything else in
+//! `idle`. `Notification` reports `blocked` only for `permission_prompt` or `elicitation_dialog`
+//! (not the `idle_prompt` Claude sends a minute after finishing). The hooks are ours when their command carries `MARK`; anything else in
 //! `~/.claude/settings.json` is left as it is.
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
 const MARK: &str = "# sunna-agent-state";
-/// Hook event → the state it reports.
-const EVENTS: [(&str, &str); 5] = [("UserPromptSubmit", "working"), ("PreToolUse", "working"), ("Notification", "blocked"), ("Stop", "idle"), ("StopFailure", "error")];
+/// Hook event → the state it reports, and the matcher that filters it.
+const EVENTS: [(&str, &str, &str); 5] = [
+    ("UserPromptSubmit", "working", ""),
+    ("PreToolUse", "working", ""),
+    ("Notification", "blocked", "permission_prompt|elicitation_dialog"),
+    ("Stop", "idle", ""),
+    ("StopFailure", "error", ""),
+];
 
 /// Claude runs hooks with no controlling terminal (`/dev/tty` fails), so the report goes to the
 /// terminal of the hook's parent, Claude itself.
@@ -15,13 +22,30 @@ fn command(state: &str) -> String {
     format!("t=$(ps -o tty= -p $PPID 2>/dev/null | tr -d ' '); case \"$t\" in ''|'?'*) ;; *) printf '\\033]7501;state={state}:app=claude-code\\033\\\\' > \"/dev/$t\" 2>/dev/null;; esac; true {MARK}")
 }
 
+fn entry(state: &str, matcher: &str) -> Value {
+    json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": command(state) }] })
+}
+
 fn ours(entry: &Value) -> bool {
     entry["hooks"].as_array().is_some_and(|h| h.iter().any(|c| c["command"].as_str().is_some_and(|c| c.contains(MARK))))
 }
 
-/// Are all our hooks in these settings?
+/// Are all our hooks, exactly as the current version writes them, in these settings?
 pub fn installed(settings: &Value) -> bool {
-    EVENTS.iter().all(|(event, _)| settings["hooks"][event].as_array().is_some_and(|l| l.iter().any(ours)))
+    EVENTS.iter().all(|(event, state, matcher)| settings["hooks"][event].as_array().is_some_and(|l| l.iter().any(|e| *e == entry(state, matcher))))
+}
+
+/// Are there hooks of ours that an older version wrote?
+fn outdated(settings: &Value) -> bool {
+    let any = settings["hooks"].as_object().is_some_and(|h| h.values().filter_map(Value::as_array).any(|l| l.iter().any(ours)));
+    any && !installed(settings)
+}
+
+/// Brings hooks written by an older version up to date; never installs them on its own.
+pub fn upgrade() {
+    if read().is_ok_and(|s| outdated(&s)) {
+        if let Err(e) = set(true) { eprintln!("sunna: cannot update agent hooks: {e}"); }
+    }
 }
 
 /// Adds our hooks (once) next to the ones already there.
@@ -30,10 +54,10 @@ pub fn install(settings: &mut Value) {
     if !settings.is_object() { *settings = json!({}); }
     let hooks = settings.as_object_mut().unwrap().entry("hooks").or_insert_with(|| json!({}));
     if !hooks.is_object() { *hooks = json!({}); }
-    for (event, state) in EVENTS {
+    for (event, state, matcher) in EVENTS {
         let list = hooks.as_object_mut().unwrap().entry(event).or_insert_with(|| json!([]));
         if let Some(list) = list.as_array_mut() {
-            list.push(json!({ "matcher": "", "hooks": [{ "type": "command", "command": command(state) }] }));
+            list.push(entry(state, matcher));
         }
     }
 }
@@ -41,7 +65,7 @@ pub fn install(settings: &mut Value) {
 /// Takes our hooks out, and the empty lists they leave.
 pub fn remove(settings: &mut Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return };
-    for (event, _) in EVENTS {
+    for (event, _, _) in EVENTS {
         if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
             list.retain(|e| !ours(e));
         }
@@ -105,5 +129,28 @@ mod tests {
     fn the_command_writes_the_protocol_to_the_terminal() {
         let c = command("working");
         assert!(c.contains("7501;state=working:app=claude-code") && c.contains("ps -o tty=") && c.ends_with(MARK));
+    }
+    #[test]
+    fn notification_only_reports_real_prompts() {
+        let mut s = json!({});
+        install(&mut s);
+        assert_eq!(s["hooks"]["Notification"][0]["matcher"], "permission_prompt|elicitation_dialog");
+        assert_eq!(s["hooks"]["Stop"][0]["matcher"], "");
+    }
+    #[test]
+    fn an_older_install_is_outdated_and_upgrades_in_place() {
+        let mut old = json!({});
+        install(&mut old);
+        old["hooks"]["Notification"][0]["matcher"] = json!("");
+        old["hooks"]["Stop"].as_array_mut().unwrap().push(json!({"hooks": [{"type": "command", "command": "other"}]}));
+        assert!(outdated(&old) && !installed(&old));
+        install(&mut old);
+        assert!(installed(&old) && !outdated(&old));
+        assert_eq!(old["hooks"]["Notification"].as_array().unwrap().len(), 1);
+        assert_eq!(old["hooks"]["Stop"].as_array().unwrap().len(), 2);
+    }
+    #[test]
+    fn no_hooks_is_not_outdated() {
+        assert!(!outdated(&json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}})));
     }
 }

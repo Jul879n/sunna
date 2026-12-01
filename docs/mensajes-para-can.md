@@ -368,3 +368,11 @@ Qué cambia: (a) `project.add {step: "browse"}` abre el selector del sistema con
 1. ¿La app actúa sobre esto? Sí: cambia qué abre cada acceso y cuántos espacios crea. 2. ¿Solo la app lo ve? Sí: el selector del sistema es de la ventana. 3. ¿Un mod no puede? No: un mod no puede abrir el selector nativo con selección múltiple.
 
 Límites: sin verificar en Windows ni Linux.
+
+## 34. Aviso: sesiones vistas con check, tarjeta de la rama activa, hooks de Claude actualizados solos y tienda con mods de Herdr (núcleo: `src/agent_hooks.rs`, `src/main.rs`, `src/window/spaces.rs`, `src/window/settings/modstore.rs`)
+
+Qué cambia: (a) el hook `Notification` de Claude solo reporta `blocked` con `permission_prompt` o `elicitation_dialog` (el `idle_prompt` de ~60 s tras terminar ya no pregunta); al abrir la app, `agent_hooks::upgrade()` reescribe solo las entradas marcadas `# sunna-agent-state` si son de una versión anterior, con respaldo `settings.json.sunna.bak`; no instala hooks por su cuenta; (b) una sesión terminada y vista se dibuja con check atenuado; (c) la rama activa y sus sesiones quedan en una sola tarjeta con borde y fondo; (d) el instalador de mods reconoce las estructuras de repos de Herdr (`mod/main.js`, `app/…`, `packages/<p>/…`) y la tienda suma los topics `herdr-*` + `herdr-app`.
+
+1. ¿La app actúa sobre esto? Sí: cambia el estado que muestra cada agente, qué se escribe en `~/.claude/settings.json` y qué repos se pueden instalar. 2. ¿Solo la app lo ve? Sí: la actualización de hooks ocurre al arrancar, sin ningún mod mirando. 3. ¿Los mods no pueden hacerlo bien? Correcto: un mod no ve el arranque ni puede reescribir los hooks ni el instalador.
+
+Límites: verificado solo con pruebas Rust (884 en verde); sin verificar en pantalla ni en Linux.
