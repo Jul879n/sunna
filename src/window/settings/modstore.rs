@@ -176,7 +176,7 @@ pub fn fetch_source(home: &Path, src: &Source) -> Result<Fetched, Fail> {
     Ok(Fetched { dir: staging.clone(), commit, staging: Some(staging) })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemKind {
     Mod,
     Theme,
@@ -228,31 +228,52 @@ pub fn is_theme(j: &Value) -> bool {
     ["background", "foreground", "selection"].iter().all(|k| j[k].is_string()) && j["ansi"].as_array().is_some_and(|a| a.len() == 16)
 }
 
+/// The folders a repo may keep its mods, themes and layouts in: itself, then up to two levels down
+/// (Herdr repos use `app/`, `kanso/`, `packages/<p>/`).
+fn bundle_roots(dir: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![dir.to_owned()];
+    for a in list_dirs(dir).into_iter().filter(|n| n != "node_modules") {
+        let a = dir.join(a);
+        roots.push(a.clone());
+        roots.extend(list_dirs(&a).into_iter().filter(|n| n != "node_modules").map(|b| a.join(b)));
+    }
+    roots
+}
+
 /// What a source holds. Nothing installable is an error.
 pub fn scan_source(dir: &Path, hint: &str) -> Result<Vec<Item>, Fail> {
     let item = |kind, name: String, path: PathBuf| Item { kind, name, path, exists: false, checked: false, caps: Caps::default() };
-    let mut items = Vec::new();
-    if dir.join("main.js").exists() {
-        let base = if hint.is_empty() { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { hint.to_owned() };
-        items.push(item(ItemKind::Mod, slug(&base), dir.to_owned()));
-    }
-    for name in list_dirs(&dir.join("mods")) {
-        if dir.join("mods").join(&name).join("main.js").exists() {
-            items.push(item(ItemKind::Mod, name.clone(), dir.join("mods").join(name)));
+    let mut items: Vec<Item> = Vec::new();
+    // The repo is itself a mod: `main.js` at the root, or Herdr's `mod/main.js`.
+    for own in [dir.to_owned(), dir.join("mod")] {
+        if own.join("main.js").exists() {
+            let base = if hint.is_empty() { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { hint.to_owned() };
+            items.push(item(ItemKind::Mod, slug(&base), own));
+            break;
         }
     }
-    for f in list_files(&dir.join("themes")) {
-        if let Some(name) = f.strip_suffix(".json")
-            && read_json(&dir.join("themes").join(&f)).is_some_and(|j| is_theme(&j))
-        {
-            items.push(item(ItemKind::Theme, name.to_owned(), dir.join("themes").join(&f)));
+    for root in bundle_roots(dir) {
+        for name in list_dirs(&root.join("mods")) {
+            if root.join("mods").join(&name).join("main.js").exists() {
+                items.push(item(ItemKind::Mod, name.clone(), root.join("mods").join(name)));
+            }
+        }
+        for f in list_files(&root.join("themes")) {
+            if let Some(name) = f.strip_suffix(".json")
+                && read_json(&root.join("themes").join(&f)).is_some_and(|j| is_theme(&j))
+            {
+                items.push(item(ItemKind::Theme, name.to_owned(), root.join("themes").join(&f)));
+            }
+        }
+        for f in list_files(&root.join("layouts")) {
+            if let Some(name) = f.strip_suffix(".json") {
+                items.push(item(ItemKind::Layout, name.to_owned(), root.join("layouts").join(&f)));
+            }
         }
     }
-    for f in list_files(&dir.join("layouts")) {
-        if let Some(name) = f.strip_suffix(".json") {
-            items.push(item(ItemKind::Layout, name.to_owned(), dir.join("layouts").join(&f)));
-        }
-    }
+    // Two packages may share a name; the first one found stays.
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|i| seen.insert((i.kind, i.name.clone())));
     if items.is_empty() {
         return Err(Fail::new("settings.mods_nothing_found"));
     }
@@ -485,16 +506,36 @@ fn github(path: &str) -> (Option<Value>, bool) {
     (None, limited)
 }
 
-/// Repositories with the GitHub topic `kind`, most starred first.
+/// The lists joined: no repo twice (the first stays), most starred first.
+fn merge(lists: Vec<Vec<Entry>>) -> Vec<Entry> {
+    let mut seen = std::collections::HashSet::new();
+    let mut all: Vec<Entry> = lists.into_iter().flatten().filter(|e| seen.insert(e.full_name.clone())).collect();
+    all.sort_by_key(|e| std::cmp::Reverse(e.stargazers_count));
+    all
+}
+
+/// Repositories with the GitHub topic `kind` (Sunna's), plus the Herdr app's of the same kind
+/// (`herdr-mod` + `herdr-app`: Herdr's terminal plugins share `herdr-mod`), most starred first.
 pub fn catalog(kind: &str) -> Result<Vec<Entry>, Fail> {
     if let Some((at, list)) = CATALOG.lock().ok().and_then(|c| c.as_ref()?.get(kind).cloned())
         && at.elapsed() < TTL
     {
         return Ok(list);
     }
-    let (data, limited) = github(&format!("search/repositories?q=topic:{kind}&sort=stars&per_page=50"));
-    let Some(data) = data else { return Err(Fail::new(if limited { "settings.mods_rate_limited" } else { "settings.mods_catalog_failed" })) };
-    let list: Vec<Entry> = data["items"].as_array().into_iter().flatten().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect();
+    let herdr = kind.replacen("sunna-", "herdr-", 1);
+    let mut lists = Vec::new();
+    let mut limited = false;
+    for q in [format!("topic:{kind}"), format!("topic:{herdr}+topic:herdr-app")] {
+        let (data, lim) = github(&format!("search/repositories?q={q}&sort=stars&per_page=50"));
+        limited |= lim;
+        if let Some(data) = data {
+            lists.push(data["items"].as_array().into_iter().flatten().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect::<Vec<Entry>>());
+        }
+    }
+    if lists.is_empty() {
+        return Err(Fail::new(if limited { "settings.mods_rate_limited" } else { "settings.mods_catalog_failed" }));
+    }
+    let list = merge(lists);
     if let Ok(mut c) = CATALOG.lock() {
         c.get_or_insert_with(HashMap::new).insert(kind.to_owned(), (Instant::now(), list.clone()));
     }
@@ -504,12 +545,18 @@ pub fn catalog(kind: &str) -> Result<Vec<Entry>, Fail> {
 /// Whether the path of a repo's file is something `scan_source` installs.
 pub fn installable_path(p: &str) -> bool {
     let parts: Vec<&str> = p.split('/').collect();
-    match parts.as_slice() {
-        ["main.js"] => true,
-        ["mods", _, "main.js"] => true,
-        ["themes", f] | ["layouts", f] => f.ends_with(".json") && f.len() > 5,
-        _ => false,
+    if parts == ["main.js"] || parts == ["mod", "main.js"] {
+        return true;
     }
+    (0..=2).any(|k| {
+        k < parts.len()
+            && parts[..k].iter().all(|d| !d.starts_with('.') && *d != "node_modules")
+            && match &parts[k..] {
+                ["mods", _, "main.js"] => true,
+                ["themes" | "layouts", f] => f.ends_with(".json") && f.len() > 5,
+                _ => false,
+            }
+    })
 }
 
 /// Whether a GitHub repo holds something installable; None when GitHub couldn't say.
@@ -535,7 +582,7 @@ pub fn download(path: &Path, urls: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use super::{merge, 
         Caps, Entry, ICON_PACK, ItemKind, Origin, SHIPPED_MODS, SourceKind, age_days, copy_dir, fetch_source, install_items, installable_path, list_dirs, list_installed, move_dir, parse_source, read_json, scan_capabilities, scan_source, slug,
         with_existing,
     };
@@ -655,12 +702,36 @@ mod tests {
 
     #[test]
     fn installable_paths_are_the_ones_scan_source_reads() {
-        for ok in ["main.js", "mods/x/main.js", "themes/t.json", "layouts/l.json"] {
+        for ok in ["main.js", "mods/x/main.js", "themes/t.json", "layouts/l.json", "mod/main.js", "app/mods/x/main.js", "packages/p/mods/x/main.js", "kanso/layouts/k.json", "app/themes/t.json"] {
             assert!(installable_path(ok), "{ok}");
         }
-        for no in ["README.md", "src/lib.rs", "mods/x/y/main.js", "themes/.json", "themes/a/b.json"] {
+        for no in ["README.md", "src/lib.rs", "mods/x/y/main.js", "themes/.json", "themes/a/b.json", "a/b/c/mods/x/main.js", ".github/mods/x/main.js", "node_modules/mods/x/main.js", "x/mod/main.js"] {
             assert!(!installable_path(no), "{no}");
         }
+    }
+
+    #[test]
+    fn scan_source_reads_herdr_repo_layouts() {
+        let one = scratch("herdr-mod");
+        put(&one.join("mod/main.js"), "x");
+        let items = scan_source(&one, "Notifier").unwrap();
+        assert_eq!(items.iter().map(|i| (i.kind, i.name.clone())).collect::<Vec<_>>(), [(ItemKind::Mod, slug("Notifier"))]);
+        assert!(items[0].path.ends_with("mod"));
+        let many = scratch("herdr-pkgs");
+        put(&many.join("packages/p/mods/a/main.js"), "x");
+        put(&many.join("packages/q/mods/a/main.js"), "y");
+        put(&many.join("app/themes/t.json"), THEME);
+        put(&many.join("layouts/l.json"), "{}");
+        let items = scan_source(&many, "").unwrap();
+        assert_eq!(items.iter().map(|i| (i.kind, i.name.as_str())).collect::<Vec<_>>(), [(ItemKind::Layout, "l"), (ItemKind::Theme, "t"), (ItemKind::Mod, "a")]);
+        assert!(items[2].path.ends_with("packages/p/mods/a"));
+    }
+
+    #[test]
+    fn merge_dedupes_and_sorts_by_stars() {
+        let e = |n: &str, s: u64| Entry { full_name: n.into(), description: String::new(), stargazers_count: s, pushed_at: String::new(), html_url: String::new() };
+        let got = merge(vec![vec![e("a/x", 1), e("b/y", 5)], vec![e("b/y", 5), e("c/z", 3)]]);
+        assert_eq!(got.iter().map(|e| e.full_name.as_str()).collect::<Vec<_>>(), ["b/y", "c/z", "a/x"]);
     }
 
     #[test]

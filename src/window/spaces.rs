@@ -557,7 +557,7 @@ fn alpha(color: Hsla, a: f32) -> Hsla {
 }
 
 /// An agent's state glyph, as Orca draws it: spinner (working), question (needs an answer), solid red dot
-/// (error), check (done), faint dot (idle). `word` is the agent's raw word, which tells error from blocked.
+/// (error), check (done, unseen), faint check (seen). `word` is the agent's raw word, which tells error from blocked.
 fn state_mark(address: &str, status: &str, word: Option<&str>) -> AnyElement {
     let dot = |color: Hsla| div().size(z(7.0)).mx(z(3.0)).flex_none().rounded(r(4.0)).bg(color);
     let (label, mark): (String, AnyElement) = match (status, word) {
@@ -568,7 +568,7 @@ fn state_mark(address: &str, status: &str, word: Option<&str>) -> AnyElement {
         ("blocked", Some("error")) => (i18n::t("agents.error"), dot(c("ansi1")).into_any_element()),
         ("blocked", _) => (i18n::t("agents.needs_you"), icon(MESSAGE_CIRCLE_QUESTION, 13.0, c("blocked")).into_any_element()),
         ("done", _) => (i18n::t("agents.done"), icon(CIRCLE_CHECK, 13.0, c("done")).into_any_element()),
-        _ => (i18n::t("agents.idle"), dot(alpha(c("idle"), 0.4)).into_any_element()),
+        _ => (i18n::t("agents.idle"), icon(CIRCLE_CHECK, 13.0, tone("dim")).into_any_element()),
     };
     div().id(sid("agent-state", address)).flex_none().tooltip(tip(label)).child(mark).into_any_element()
 }
@@ -1877,9 +1877,12 @@ impl AppWindow {
     /// The space's row, and under it its agents: status, program icon, title, how long ago.
     fn with_agents(&self, row: &Row, d: &Data, cx: &mut Context<Self>) -> AnyElement {
         // The space first: the keyboard cursor visits it before its agents.
-        let head = self.space_row(row, d, cx);
         let mine: Vec<&Value> = d.agents.iter().filter(|a| text(a, "space") == row.id()).collect();
-        if mine.is_empty() || !shared_flag("space.card", "agents") {
+        let show = !mine.is_empty() && shared_flag("space.card", "agents");
+        // The shown space and its agents share one card.
+        let carded = show && row.active();
+        let head = self.space_row(row, carded, d, cx);
+        if !show {
             return head;
         }
         let now = now_ms();
@@ -1920,10 +1923,16 @@ impl AppWindow {
                     .into_any_element()
             })
             .collect();
-        vf().w_full().flex_none().child(head).children(agent_rows).into_any_element()
+        vf()
+            .w_full()
+            .flex_none()
+            .when(carded, |el| el.rounded(r(8.0)).border_1().border_color(c("border")).bg(c("selected")).pb(z(2.0)))
+            .child(head)
+            .children(agent_rows)
+            .into_any_element()
     }
 
-    fn space_row(&self, row: &Row, _d: &Data, cx: &mut Context<Self>) -> AnyElement {
+    fn space_row(&self, row: &Row, in_card: bool, _d: &Data, cx: &mut Context<Self>) -> AnyElement {
         let w = &row.w;
         let id = text(w, "id").to_owned();
         let on = row.active();
@@ -1944,8 +1953,8 @@ impl AppWindow {
             .justify_center()
             .rounded(r(8.0))
             // The shown space keeps its quiet outline; the keyboard's ring (accent, drawn by `ring`) wins over it.
-            .when(on && !at_cursor, |el| el.border_color(c("border")))
-            .when(on, |el| el.bg(c("selected")))
+            .when(on && !at_cursor && !in_card, |el| el.border_color(c("border")))
+            .when(on && !in_card, |el| el.bg(c("selected")))
             .when(!on, |el| el.hover(|s| s.bg(c("hover"))))
             .on_mouse_down(MouseButton::Left, press_listener(groups::Dragged::Space(id.clone()), cx))
             // A press that did not become a drag shows the space.

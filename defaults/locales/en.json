@@ -613,7 +613,7 @@
   "settings.mods_duplicate": "Duplicate to edit",
   "settings.mods_enable": "Turn on",
   "settings.mods_exists": "already exists",
-  "settings.mods_incompatible": "This repository has no Sunna mod, theme or layout, so it cannot be installed.",
+  "settings.mods_incompatible": "This repository has no Sunna or Herdr mod, theme or layout, so it cannot be installed.",
   "settings.mods_install": "Install",
   "settings.mods_installed": "Installed",
   "settings.mods_installed_n": "{count} installed",
