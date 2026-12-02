@@ -492,6 +492,8 @@ pub struct AppWindow {
     closing_terminals: HashMap<String, bool>,
     /// Terminals whose lost agent was already started again (this run).
     resumed: HashSet<String>,
+    /// Claude's conversation per terminal, read from its pid file at most every 5 s: (when, pid, id).
+    agent_sessions: HashMap<String, (Instant, u64, Option<String>)>,
     pending_terminals: std::collections::BTreeMap<String, PendingTerminalChange>,
     /// Each machine owns a document; the empty key is this core.
     documents: std::collections::BTreeMap<String, crate::mirror_sync::Slot>,
@@ -617,6 +619,7 @@ impl AppWindow {
             changing_terminals: HashSet::new(),
             closing_terminals: HashMap::new(),
             resumed: HashSet::new(),
+            agent_sessions: HashMap::new(),
             pending_terminals: Default::default(),
             documents: {
                 let mut local = crate::mirror_sync::Slot::default();
@@ -2339,7 +2342,7 @@ impl AppWindow {
             return;
         }
         let enabled = settings::get().resume_agents;
-        let mut work: Vec<(String, ResumeAction, Option<String>)> = Vec::new();
+        let mut work: Vec<(String, ResumeAction, Option<String>, Option<String>)> = Vec::new();
         for (addr, rec) in &self.live {
             if self.model.pane_of(addr).is_none() {
                 continue;
@@ -2349,32 +2352,60 @@ impl AppWindow {
                 let argv: Vec<String> = a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
                 crate::programs::agent_key(app, &argv)
             });
-            let action = resume_action(rec, key.as_deref(), enabled, self.resumed.contains(addr));
+            // Claude's own conversation id, so a lost terminal resumes that one
+            // rather than the folder's latest (`--continue`). Local terminals only.
+            let fpid = rec.pointer("/foreground/pid").and_then(Value::as_u64);
+            let session = match fpid {
+                Some(fpid) if key.as_deref() == Some("claude") && !addr.contains('/') => {
+                    match self.agent_sessions.get(addr) {
+                        Some((at, p, id)) if *p == fpid && at.elapsed() < Duration::from_secs(5) => id.clone(),
+                        _ => {
+                            let id = crate::programs::claude_session(fpid);
+                            self.agent_sessions.insert(addr.clone(), (Instant::now(), fpid, id.clone()));
+                            id
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let action = resume_action(rec, key.as_deref(), session.as_deref(), enabled, self.resumed.contains(addr));
             if action != ResumeAction::Nothing {
                 let current = crate::labels::text(rec, "agent").unwrap_or("").to_owned();
-                work.push((addr.clone(), action, Some(current)));
+                let saved = crate::labels::text(rec, "agent_session").filter(|s| !s.is_empty()).map(str::to_owned);
+                work.push((addr.clone(), action, Some(current), saved));
             }
         }
-        for (addr, action, current) in work {
+        let live = &self.live;
+        self.agent_sessions.retain(|a, _| live.contains_key(a));
+        for (addr, action, current, saved) in work {
             let pid = self.live.get(&addr).and_then(|r| r["pid"].as_u64()).map(|n| n.to_string()).unwrap_or_default();
             let (labels, send) = match action {
                 ResumeAction::Nothing => continue,
-                ResumeAction::Label(k) => {
+                ResumeAction::Label(k, session) => {
                     // The agent runs again: a later loss may be resumed anew.
                     self.resumed.remove(&addr);
-                    (json!({ "sunna.agent": k, "sunna.agent_pid": pid }), None)
+                    let mut labels = json!({ "sunna.agent": k, "sunna.agent_pid": pid });
+                    // None: Claude hasn't written its file yet; keep what's there.
+                    if let Some(id) = session {
+                        labels["sunna.agent_session"] = json!(id);
+                    }
+                    (labels, None)
                 }
-                ResumeAction::Clear => (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), None),
-                ResumeAction::Resume => match crate::programs::launch(current.as_deref().unwrap_or(""), true) {
-                    Some(argv) => {
-                        self.resumed.insert(addr.clone());
-                        (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), Some(sh_line(&argv)))
+                ResumeAction::Clear => (json!({ "sunna.agent": "", "sunna.agent_pid": "", "sunna.agent_session": "" }), None),
+                ResumeAction::Resume => {
+                    // The new agent labels itself with its own id on a later tick.
+                    let cleared = json!({ "sunna.agent": "", "sunna.agent_pid": "", "sunna.agent_session": "" });
+                    match crate::programs::launch(current.as_deref().unwrap_or(""), true, saved.as_deref()) {
+                        Some(argv) => {
+                            self.resumed.insert(addr.clone());
+                            (cleared, Some(sh_line(&argv)))
+                        }
+                        None => {
+                            tracing::debug!("{addr}: {:?} has no resume arguments any more", current);
+                            (cleared, None)
+                        }
                     }
-                    None => {
-                        tracing::debug!("{addr}: {:?} has no resume arguments any more", current);
-                        (json!({ "sunna.agent": "", "sunna.agent_pid": "" }), None)
-                    }
-                },
+                }
             };
             let core = self.core.clone();
             let terminal = addr.clone();
@@ -5493,8 +5524,8 @@ fn recheck(last: Option<&FolderCheck>, cwd: &str, busy: bool, active: bool) -> b
 /// saved layout stays as it was.
 #[derive(Debug, PartialEq)]
 enum ResumeAction {
-    /// Remember which agent runs here.
-    Label(String),
+    /// Remember which agent runs here, and the conversation it's in when known.
+    Label(String, Option<String>),
     /// Its terminal was lost: start the agent again, resuming.
     Resume,
     /// It ended on its own, or the loss was handled: forget it.
@@ -5503,13 +5534,16 @@ enum ResumeAction {
 }
 
 /// What to do about one terminal's remembered agent (`sunna.agent`).
-/// `key`: the resumable agent in its foreground now; `already`: resumed this run.
-fn resume_action(rec: &Value, key: Option<&str>, enabled: bool, already: bool) -> ResumeAction {
+/// `key`: the resumable agent in its foreground now; `session`: the conversation
+/// it's in, when known; `already`: resumed this run.
+fn resume_action(rec: &Value, key: Option<&str>, session: Option<&str>, enabled: bool, already: bool) -> ResumeAction {
     let label = |name: &str| crate::labels::text(rec, name).unwrap_or("");
     let current = label("agent");
     let pid = rec["pid"].as_u64().map(|n| n.to_string()).unwrap_or_default();
     match key {
-        Some(k) if k != current || label("agent_pid") != pid => ResumeAction::Label(k.to_owned()),
+        Some(k) if k != current || label("agent_pid") != pid || session.is_some_and(|s| s != label("agent_session")) => {
+            ResumeAction::Label(k.to_owned(), session.map(str::to_owned))
+        }
         Some(_) => ResumeAction::Nothing,
         None if current.is_empty() => ResumeAction::Nothing,
         // Core hasn't said what runs in it yet (a terminal being recovered).
@@ -6152,18 +6186,24 @@ mod tests {
         use super::{ResumeAction::*, resume_action};
         use serde_json::json;
         let labeled = |pid: &str| json!({ "pid": 7, "foreground": { "argv": ["zsh"] }, "labels": { "herdr.agent": "claude", "herdr.agent_pid": pid } });
-        assert_eq!(resume_action(&json!({ "pid": 7 }), Some("claude"), true, false), Label("claude".into()));
-        assert_eq!(resume_action(&labeled("7"), Some("claude"), true, false), Nothing);
+        assert_eq!(resume_action(&json!({ "pid": 7 }), Some("claude"), None, true, false), Label("claude".into(), None));
+        assert_eq!(resume_action(&labeled("7"), Some("claude"), None, true, false), Nothing);
         // The agent runs in a process that isn't the one it was labeled in.
-        assert_eq!(resume_action(&labeled("3"), Some("claude"), true, false), Label("claude".into()));
-        assert_eq!(resume_action(&labeled("3"), None, true, false), Resume);
-        assert_eq!(resume_action(&labeled("7"), None, true, false), Clear);
-        assert_eq!(resume_action(&labeled("3"), None, false, false), Clear);
+        assert_eq!(resume_action(&labeled("3"), Some("claude"), None, true, false), Label("claude".into(), None));
+        assert_eq!(resume_action(&labeled("3"), None, None, true, false), Resume);
+        assert_eq!(resume_action(&labeled("7"), None, None, true, false), Clear);
+        assert_eq!(resume_action(&labeled("3"), None, None, false, false), Clear);
         // In flight: the labels stay until the send went through.
-        assert_eq!(resume_action(&labeled("3"), None, true, true), Nothing);
-        assert_eq!(resume_action(&json!({ "pid": 7 }), None, true, false), Nothing);
+        assert_eq!(resume_action(&labeled("3"), None, None, true, true), Nothing);
+        assert_eq!(resume_action(&json!({ "pid": 7 }), None, None, true, false), Nothing);
         let recovering = json!({ "pid": 7, "labels": { "herdr.agent": "claude", "herdr.agent_pid": "3" } });
-        assert_eq!(resume_action(&recovering, None, true, false), Nothing);
+        assert_eq!(resume_action(&recovering, None, None, true, false), Nothing);
+        // Claude's conversation id is remembered once known, and only relabeled when it changes.
+        const ID: &str = "957679b3-a263-4de4-8566-c7b718e3496e";
+        assert_eq!(resume_action(&labeled("7"), Some("claude"), Some(ID), true, false), Label("claude".into(), Some(ID.into())));
+        let mut known = labeled("7");
+        known["labels"]["herdr.agent_session"] = json!(ID);
+        assert_eq!(resume_action(&known, Some("claude"), Some(ID), true, false), Nothing);
     }
 
     #[test]

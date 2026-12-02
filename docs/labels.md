@@ -51,7 +51,7 @@ blocked to idle without working again keeps its turn.
 How long a done row stays in place while you look at it is up to each
 client.
 
-## `sunna.agent=<key>` and `sunna.agent_pid=<pid>`: resuming
+## `sunna.agent=<key>`, `sunna.agent_pid=<pid>` and `sunna.agent_session=<id>`: resuming
 
 The desktop app writes `sunna.agent` (a programs.json key) and `sunna.agent_pid`
 (the terminal's process id) while a resumable agent runs in the terminal's
@@ -59,6 +59,12 @@ foreground, and clears both when the agent ends. If the terminal's process is
 a different one while `sunna.agent` is still set, core lost it and gave it a
 fresh shell: the app starts the agent again with its `resume` arguments and
 clears the labels.
+
+For Claude Code (local terminals), the app also writes `sunna.agent_session`:
+the conversation id Claude keeps in `~/.claude/sessions/<pid>.json`. A lost
+terminal with that label resumes with the entry's `resume_id` plus the id
+(`claude --resume <id>`) instead of `resume`, so tabs in the same folder each
+get their own conversation back.
 
 ## `sunna.pinned=1`: pinned
 

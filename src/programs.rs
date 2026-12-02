@@ -49,6 +49,9 @@ struct Entry {
     /// Arguments that pick up its last conversation in the folder again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resume: Vec<String>,
+    /// Arguments that open one given conversation; the id goes right after them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    resume_id: Vec<String>,
 }
 
 impl Entry {
@@ -70,6 +73,9 @@ impl Entry {
         if !mine.resume.is_empty() {
             self.resume = mine.resume;
         }
+        if !mine.resume_id.is_empty() {
+            self.resume_id = mine.resume_id;
+        }
     }
 }
 
@@ -87,7 +93,7 @@ pub fn startable() -> Vec<Value> {
             .map(|k| {
                 let e = &t.programs[k];
                 let mut v = shown(k, e, None, false, true);
-                v["run"] = json!(launch(k, false).unwrap_or_else(|| e.run.clone()));
+                v["run"] = json!(launch(k, false, None).unwrap_or_else(|| e.run.clone()));
                 v["base"] = json!(e.run);
                 v["yolo"] = json!(e.yolo);
                 v
@@ -98,25 +104,49 @@ pub fn startable() -> Vec<Value> {
 
 /// The command line for starting agent `key`: its `run`, plus its yolo flags when
 /// settings.json asks for them, plus (`resume`) the arguments that pick up its
-/// last conversation. None when asked to resume an agent that can't.
-pub fn launch(key: &str, resume: bool) -> Option<Vec<String>> {
+/// last conversation, or conversation `session` when its entry has `resume_id`.
+/// None when asked to resume an agent that can't.
+pub fn launch(key: &str, resume: bool, session: Option<&str>) -> Option<Vec<String>> {
     let settings = crate::settings::get();
-    TABLE.with(|t| launch_in(&t.borrow(), &settings.yolo, key, resume))
+    TABLE.with(|t| launch_in(&t.borrow(), &settings.yolo, key, resume, session))
 }
 
-fn launch_in(t: &Table, yolo: &crate::settings::Yolo, key: &str, resume: bool) -> Option<Vec<String>> {
+fn launch_in(t: &Table, yolo: &crate::settings::Yolo, key: &str, resume: bool, session: Option<&str>) -> Option<Vec<String>> {
     let e = t.programs.get(key)?;
     let mut argv = e.run.clone();
     if yolo.on(key) {
         argv.extend(e.yolo.iter().cloned());
     }
     if resume {
-        if e.resume.is_empty() {
+        if let Some(id) = session.filter(|_| !e.resume_id.is_empty()) {
+            argv.extend(e.resume_id.iter().cloned());
+            argv.push(id.to_owned());
+        } else if e.resume.is_empty() {
             return None;
+        } else {
+            argv.extend(e.resume.iter().cloned());
         }
-        argv.extend(e.resume.iter().cloned());
     }
     Some(argv)
+}
+
+/// The conversation a running Claude Code (`pid`) is in, from the file it keeps
+/// at `~/.claude/sessions/<pid>.json`. None when missing, unreadable or not a UUID.
+pub fn claude_session(pid: u64) -> Option<String> {
+    let text = std::fs::read_to_string(crate::mods::home().join(".claude/sessions").join(format!("{pid}.json"))).ok()?;
+    session_in(&text, pid)
+}
+
+fn session_in(text: &str, pid: u64) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v["pid"].as_u64() != Some(pid) {
+        return None;
+    }
+    let id = v["sessionId"].as_str()?;
+    // Strict UUID: the id goes on a shell line.
+    let uuid = id.len() == 36
+        && id.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() });
+    uuid.then(|| id.to_owned())
 }
 
 /// The table key of the agent a terminal runs, only when it can resume
@@ -463,17 +493,29 @@ mod tests {
         let on = Yolo::default();
         let off_for_claude = Yolo { agents: [("claude".to_owned(), false)].into(), ..Yolo::default() };
         let off = Yolo { enabled: false, ..Yolo::default() };
-        let claude = |y: &Yolo, resume| launch_in(&t(), y, "claude", resume);
+        let claude = |y: &Yolo, resume| launch_in(&t(), y, "claude", resume, None);
         assert_eq!(claude(&on, false).unwrap().last().unwrap(), "--dangerously-skip-permissions");
         assert_eq!(claude(&off_for_claude, false).unwrap(), vec!["claude"]);
         assert_eq!(claude(&off, false).unwrap(), vec!["claude"]);
         assert_eq!(claude(&off, true).unwrap(), vec!["claude", "--continue"]);
-        assert_eq!(launch_in(&t(), &off, "pig", true), None);
+        assert_eq!(launch_in(&t(), &off, "pig", true, None), None);
+        const ID: &str = "957679b3-a263-4de4-8566-c7b718e3496e";
+        assert_eq!(launch_in(&t(), &off, "claude", true, Some(ID)).unwrap(), vec!["claude", "--resume", ID]);
+        assert_eq!(launch_in(&t(), &off, "opencode", true, Some(ID)).unwrap(), vec!["opencode", "--continue"]);
         // What menus launch (`run`) carries the flag; `base` is the plain command.
         let listed = startable();
         let claude = listed.iter().find(|a| a["key"] == "claude").unwrap();
         assert_eq!(claude["base"], json!(["claude"]));
         assert_eq!(claude["run"], json!(["claude", "--dangerously-skip-permissions"]));
+    }
+
+    #[test]
+    fn a_claude_session_file_gives_its_uuid_only_for_its_pid() {
+        let ok = r#"{"pid":7,"sessionId":"957679b3-a263-4de4-8566-c7b718e3496e"}"#;
+        assert_eq!(session_in(ok, 7).as_deref(), Some("957679b3-a263-4de4-8566-c7b718e3496e"));
+        assert_eq!(session_in(ok, 8), None);
+        assert_eq!(session_in(r#"{"pid":7,"sessionId":"x; rm"}"#, 7), None);
+        assert_eq!(session_in("not json", 7), None);
     }
 
     #[test]

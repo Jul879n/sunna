@@ -376,3 +376,11 @@ Qué cambia: (a) el hook `Notification` de Claude solo reporta `blocked` con `pe
 1. ¿La app actúa sobre esto? Sí: cambia el estado que muestra cada agente, qué se escribe en `~/.claude/settings.json` y qué repos se pueden instalar. 2. ¿Solo la app lo ve? Sí: la actualización de hooks ocurre al arrancar, sin ningún mod mirando. 3. ¿Los mods no pueden hacerlo bien? Correcto: un mod no ve el arranque ni puede reescribir los hooks ni el instalador.
 
 Límites: verificado solo con pruebas Rust (884 en verde); sin verificar en pantalla ni en Linux.
+
+## 35. Aviso: cada pestaña reanuda su propia conversación de Claude y pestañas que se encogen con barra de scroll (núcleo: `src/programs.rs`, `defaults/programs.json`, `src/window.rs`, `src/window/tabs.rs`)
+
+Qué cambia: (a) programs.json admite `resume_id` (Claude: `["--resume"]`); mientras Claude corre en una terminal local, la app lee `~/.claude/sessions/<pid>.json` (como máximo cada 5 s) y guarda el id en la etiqueta `sunna.agent_session`; al recuperar una terminal perdida lanza `claude --resume <id>` en vez de `--continue`, así varias pestañas en la misma carpeta no abren todas la última conversación; sin id cae a `--continue` como antes; (b) las pestañas miden 220 px y se encogen hasta 120 px con el nombre truncado (como Orca); si aun así no caben, bajo la tira aparece una barra de 2 px que indica la posición del scroll.
+
+1. ¿La app actúa sobre esto? Sí: cambia qué comando relanza la app y cómo se dibuja la tira de pestañas. 2. ¿Solo la app lo ve? Sí: la recuperación ocurre al arrancar, sin mods mirando. 3. ¿Los mods no pueden hacerlo bien? Correcto: un mod no controla el relanzamiento ni la tira nativa.
+
+Límites: verificado con pruebas Rust (886 en verde); `~/.claude/sessions/<pid>.json` es un archivo interno no documentado de Claude Code; sin verificar en pantalla ni en Linux.
