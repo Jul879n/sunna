@@ -1,5 +1,10 @@
 # Sunna changelog
 
+## [0.1.25] - 2026-12-02
+
+### New
+- Cmd+click on a file path opens it in sunna, pictures show in their tab, and a file tab has a changes view (inline or side by side) like orca.
+
 ## [0.1.24] - 2026-12-02
 
 ### New
