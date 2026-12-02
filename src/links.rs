@@ -115,6 +115,16 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
     Path::new(bare).exists().then(|| Target::File(PathBuf::from(bare)))
 }
 
+/// The line a link names with a trailing `:42` or `:42:7` (1 is the first).
+pub fn line_of(link: &str) -> Option<usize> {
+    let mut parts = link.strip_suffix('.').unwrap_or(link).rsplitn(3, ':');
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let last = parts.next()?;
+    let before = parts.next().filter(|_| digits(last))?;
+    let line = if digits(before) && parts.next().is_some() { before } else { last };
+    line.parse().ok().filter(|&n| n > 0)
+}
+
 /// The path a `file:` URL names on this computer, percent-decoded.
 fn file_url_path(link: &str) -> Option<PathBuf> {
     let rest = link.strip_prefix("file://")?;
@@ -204,6 +214,15 @@ mod tests {
 
     fn first(text: &str) -> Option<&str> {
         PATTERN.find(text).unwrap().map(|m| m.as_str())
+    }
+
+    #[test]
+    fn line_of_reads_a_trailing_line_number() {
+        assert_eq!(line_of("src/a.rs:42"), Some(42));
+        assert_eq!(line_of("src/a.rs:42:7"), Some(42));
+        assert_eq!(line_of("src/a.rs:42."), Some(42));
+        assert_eq!(line_of("src/a.rs"), None);
+        assert_eq!(line_of("a.rs:0"), None);
     }
 
     /// Ghostty's own cases (`src/config/url.zig`).

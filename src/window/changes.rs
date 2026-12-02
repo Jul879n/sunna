@@ -1,7 +1,8 @@
 //! The Changes panel (`{"native": "changes"}`, once the `changes` mod): git status of the
 //! focused pane's repository, drawn as Orca's "Changes" panel: the branch and what it is ahead
 //! or behind, fetch / pull / push, a commit message, the STAGED and CHANGES lists (stage, unstage,
-//! discard a file or all), the commits on the branch, and the diff of whatever is picked.
+//! discard a file or all), the commits on the branch, and the diff of a picked commit; a file opens
+//! in its tab's Changes view (`file.open` with `changes`).
 //! Reading git (status, numstat, merge-base, log, diff) and turning its text into rows are plain
 //! functions, tested at the end; the view runs them on a background thread and draws the result.
 //! It works on another machine through the core's exec, as Files does.
@@ -25,7 +26,7 @@ const FILE: &[u8] = include_bytes!("../../assets/icons/files/file.svg");
 const BRANCH: &[u8] = include_bytes!("../../defaults/mods/workspace-chrome/git-branch.svg");
 
 const ROW_H: f32 = 32.0;
-const DIFF_ROW_H: f32 = 20.0;
+pub(super) const DIFF_ROW_H: f32 = 20.0;
 const FILES_MAX: usize = 1000;
 const DIFF_LINES: usize = 1500;
 const COMMITS: &str = "50";
@@ -288,6 +289,87 @@ fn cut_line(line: &str) -> String {
     }
 }
 
+/// One side of a side-by-side diff row: a line number, its kind (`-`, `+`, ` `) and text.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Side {
+    pub number: u32,
+    pub kind: char,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SplitRow {
+    /// A hunk header or a message, across both columns.
+    Full(DiffRow),
+    Pair(Option<Side>, Option<Side>),
+}
+
+/// Rows of a unified diff as two columns: context on both sides, a run of removed lines
+/// beside the run of added lines that follows it, headers across both.
+pub(super) fn split_rows(rows: &[DiffRow]) -> Vec<SplitRow> {
+    let (mut out, mut dels, mut adds, mut old) = (Vec::new(), Vec::<Side>::new(), Vec::<Side>::new(), 0u32);
+    let flush = |out: &mut Vec<SplitRow>, dels: &mut Vec<Side>, adds: &mut Vec<Side>| {
+        let (mut d, mut a) = (dels.drain(..), adds.drain(..));
+        loop {
+            match (d.next(), a.next()) {
+                (None, None) => break,
+                (l, r) => out.push(SplitRow::Pair(l, r)),
+            }
+        }
+    };
+    for row in rows {
+        let side = |kind: char, number: u32| Side { number, kind, text: row.text.clone() };
+        match row.kind {
+            '-' => {
+                let n = row.number.unwrap_or(old);
+                dels.push(side('-', n));
+                old = n + 1;
+            }
+            '+' => adds.push(side('+', row.number.unwrap_or(0))),
+            ' ' => {
+                flush(&mut out, &mut dels, &mut adds);
+                out.push(SplitRow::Pair(Some(side(' ', old)), Some(side(' ', row.number.unwrap_or(0)))));
+                old += 1;
+            }
+            kind => {
+                flush(&mut out, &mut dels, &mut adds);
+                if kind == '@' {
+                    let rest = row.text.strip_prefix("@@ -").unwrap_or_default();
+                    old = rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
+                }
+                out.push(SplitRow::Full(row.clone()));
+            }
+        }
+    }
+    flush(&mut out, &mut dels, &mut adds);
+    out
+}
+
+/// One row of a unified diff: hunk header, message, or a numbered line tinted by kind.
+pub(super) fn diff_line(row: &DiffRow) -> AnyElement {
+    let tint = |name: &str| Hsla { a: 0.14, ..c(name) };
+    let base = div().w_full().h(z(DIFF_ROW_H)).flex_none().flex().items_center().whitespace_nowrap();
+    match row.kind {
+        '@' => base.px(z(12.0)).bg(c("raised")).text_color(tone("muted")).child(row.text.clone()).into_any_element(),
+        'm' => base.px(z(12.0)).text_color(tone("muted")).child(row.text.clone()).into_any_element(),
+        kind => base
+            .gap(z(10.0))
+            .when(kind == '+', |d| d.bg(tint("ansi2")))
+            .when(kind == '-', |d| d.bg(tint("ansi1")))
+            .child(div().w(z(36.0)).flex_none().text_right().text_color(tone("muted")).child(row.number.map(|n| n.to_string()).unwrap_or_default()))
+            .child(div().flex_1().child(row.text.clone()))
+            .into_any_element(),
+    }
+}
+
+/// A new file's text as a diff that adds every line (capped like any diff).
+pub(super) fn added_lines(text: &str) -> Vec<String> {
+    let body: String = text.chars().take(400_000).collect();
+    let lines: Vec<&str> = body.trim_end_matches('\n').split('\n').collect();
+    let n = text.trim_end_matches('\n').split('\n').count();
+    std::iter::once(format!("@@ -0,0 +1,{n} @@")).chain(lines.into_iter().take(DIFF_LINES).map(|l| format!("+{l}"))).collect()
+}
+
 /// How a status letter reads next to a file: the order of Settings > Git's groups.
 pub(super) fn group_order(setting: Option<&str>) -> Option<[char; 4]> {
     match setting {
@@ -486,50 +568,46 @@ pub(super) fn load_status(cwd: &str, on: Option<&str>, mode: &str) -> Result<Sna
     })
 }
 
-/// What picking a row shows: the lines of its diff.
-fn load_diff(snap: &Snapshot, on: Option<&str>, pick: &Pick) -> Result<Vec<String>, String> {
+/// A picked commit's diff, as lines.
+fn load_commit(snap: &Snapshot, on: Option<&str>, hash: &str) -> Result<Vec<String>, String> {
     let git = Git { root: &snap.root, on };
-    let path = pick.key.as_str();
-    if pick.section == Section::Commit {
-        let out = git.ok(&["show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--no-color", path])?;
-        return Ok(patch_lines(&out).into_iter().take(DIFF_LINES).collect());
+    let out = git.ok(&["show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--no-color", hash])?;
+    Ok(patch_lines(&out).into_iter().take(DIFF_LINES).collect())
+}
+
+/// What changed in one file since `base` (default HEAD), as unified diff lines; Ok(empty) when
+/// nothing did. Runs git in the file's folder, so the path never has to be made relative.
+pub(super) fn file_diff(path: &str, on: Option<&str>, base: Option<&str>) -> Result<Vec<String>, String> {
+    let (dir, name) = path.rsplit_once('/').unwrap_or((".", path));
+    let git = Git { root: if dir.is_empty() { "/" } else { dir }, on };
+    if !git.succeeds(&["rev-parse", "--is-inside-work-tree"]) {
+        return Err(i18n::t("rs.editor.not_in_repo"));
     }
-    let list = if pick.section == Section::Staged { &snap.staged } else { &snap.changes };
-    let Some(file) = list.iter().find(|f| f.path == path) else { return Ok(Vec::new()) };
-    if pick.section == Section::Changes && (file.fresh || (!snap.has_head && file.status == 'A')) {
-        let full = format!("{}/{path}", snap.root);
+    let tracked = git.succeeds(&["ls-files", "--error-unmatch", "--", name]);
+    let has_head = git.succeeds(&["rev-parse", "--verify", "-q", "HEAD"]);
+    if !tracked || !has_head {
         let text = match on {
-            Some(machine) => mods::read_remote(machine, &full),
-            None => crate::mod_files::read(std::path::Path::new(&full)),
+            Some(machine) => mods::read_remote(machine, path),
+            None => crate::mod_files::read(std::path::Path::new(path)),
         };
         return Ok(match text {
             Ok(Some(t)) if t.contains('\0') => vec![i18n::t("changes.binary_file_no_text")],
-            Ok(Some(t)) => {
-                let body: String = t.chars().take(400_000).collect();
-                let lines: Vec<&str> = body.trim_end_matches('\n').split('\n').collect();
-                let n = t.trim_end_matches('\n').split('\n').count();
-                std::iter::once(format!("@@ -0,0 +1,{n} @@")).chain(lines.into_iter().take(DIFF_LINES).map(|l| format!("+{l}"))).collect()
-            }
-            _ => vec![i18n::t("changes.cannot_preview_this_file_binary")],
+            Ok(Some(t)) => added_lines(&t),
+            _ => Vec::new(),
         });
     }
-    let mut args = vec!["diff"];
-    if pick.section == Section::Staged {
-        args.push("--cached");
-    } else if snap.has_head {
-        args.push(&snap.diff_base);
-    }
-    args.extend(["--no-ext-diff", "--no-textconv", "--no-color", "--", path]);
-    let out = git.ok(&args)?;
+    let out = git.ok(&["diff", base.unwrap_or("HEAD"), "--no-ext-diff", "--no-textconv", "--no-color", "--", name])?;
     Ok(match hunks(&out) {
-        Some(l) => l.into_iter().take(DIFF_LINES).collect(),
-        None => vec![i18n::t(if file.binary { "changes.binary_file_changed" } else { "changes.no_text_diff_available" })],
+        Some(l) => l.into_iter().take(DIFF_LINES).map(|l| cut_line(&l)).collect(),
+        None if out.trim().is_empty() => Vec::new(),
+        None => vec![i18n::t("changes.binary_file_changed")],
     })
 }
 
 // The view ----------------------------------------------------------------------------------------
 
 pub(super) struct ChangesView {
+    app: WeakEntity<AppWindow>,
     place: Place,
     raw: Place,
     generation: u64,
@@ -546,8 +624,6 @@ pub(super) struct ChangesView {
     note: Option<String>,
     rows: Vec<ListRow>,
     open: Option<Pick>,
-    /// The person closed the diff: it stays closed until they pick a file.
-    closed: bool,
     diff: Vec<DiffRow>,
     diff_width: f32,
     branches: Option<Vec<String>>,
@@ -575,7 +651,7 @@ fn pref(key: &str) -> Option<String> {
 }
 
 impl ChangesView {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(app: WeakEntity<AppWindow>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let make = |text: String, window: &mut Window, cx: &mut Context<Self>| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(text));
             input.update(cx, |s, _| s.set_editor_style(super::settings_ui::controls::input_style()));
@@ -615,8 +691,8 @@ impl ChangesView {
         })
         .detach();
         Self {
-            place: Place::default(), raw: Place::default(), generation: 0, input, branch_input, typing: false, message: String::new(), snap: None, error: None, loading: false, again: false, busy: None, note: None,
-            rows: Vec::new(), open: None, closed: false, diff: Vec::new(), diff_width: 300.0, branches: None, branch_filter: String::new(), armed: None, hover: None, base_mode: "head".into(), clear_input: false, clear_branch_input: false, seen: Instant::now(),
+            app, place: Place::default(), raw: Place::default(), generation: 0, input, branch_input, typing: false, message: String::new(), snap: None, error: None, loading: false, again: false, busy: None, note: None,
+            rows: Vec::new(), open: None, diff: Vec::new(), diff_width: 300.0, branches: None, branch_filter: String::new(), armed: None, hover: None, base_mode: "head".into(), clear_input: false, clear_branch_input: false, seen: Instant::now(),
             loaded: None, watched: None, list_scroll: UniformListScrollHandle::new(), focus: cx.focus_handle().tab_stop(true), cursor: 0, list_focused: false, diff_scroll: UniformListScrollHandle::new(),
         }
     }
@@ -637,7 +713,6 @@ impl ChangesView {
         self.error = None;
         self.rows.clear();
         self.open = None;
-        self.closed = false;
         self.diff.clear();
         self.note = None;
         self.armed = None;
@@ -702,7 +777,7 @@ impl ChangesView {
         .detach();
     }
 
-    /// The list is rebuilt; the pick stays if its file is still there; else the first file's diff shows.
+    /// The list is rebuilt; the picked commit stays if it's still there.
     fn after_load(&mut self, cx: &mut Context<Self>) {
         self.rebuild();
         let Some(snap) = &self.snap else { return };
@@ -714,10 +789,6 @@ impl ChangesView {
         if self.open.as_ref().is_some_and(|p| !exists(p)) {
             self.open = None;
             self.diff.clear();
-        }
-        if self.open.is_none() && !self.closed {
-            let first = snap.staged.first().map(|f| (Section::Staged, f)).or_else(|| snap.changes.first().map(|f| (Section::Changes, f)));
-            self.open = first.map(|(section, f)| Pick { section, key: f.path.clone() });
         }
         if self.open.is_some() {
             self.load_open(cx);
@@ -735,7 +806,7 @@ impl ChangesView {
         let (generation, on) = (self.generation, self.place.on.clone());
         cx.spawn(async move |this, cx| {
             let wanted = pick.clone();
-            let lines = cx.background_executor().spawn(async move { load_diff(&snap, on.as_deref(), &wanted) }).await;
+            let lines = cx.background_executor().spawn(async move { load_commit(&snap, on.as_deref(), &wanted.key) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation || this.open.as_ref() != Some(&pick) {
                     return;
@@ -780,9 +851,10 @@ impl ChangesView {
         .detach();
     }
 
-    /// Arrows move the cursor; Enter or Space shows the diff (or does the section's button on a title);
+    /// Arrows move the cursor; Enter or Space opens the file's Changes view or shows the commit's diff
+    /// (or does the section's button on a title);
     /// S stages or unstages the file; Delete or Backspace discards it (press twice, as with the button).
-    fn press(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    fn press(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(to) = step_cursor(self.cursor, key, self.rows.len()) {
             self.cursor = to;
             self.armed = None;
@@ -793,7 +865,7 @@ impl ChangesView {
         let Some(row) = self.rows.get(self.cursor).cloned() else { return false };
         let base = self.snap.as_ref().is_some_and(|s| s.base_ref.is_some());
         match (key, row) {
-            ("enter" | "space", ListRow::File { section, change }) => self.pick(Pick { section, key: change.path }, cx),
+            ("enter" | "space", ListRow::File { change, .. }) => self.open_file(&change, window, cx),
             ("enter" | "space", ListRow::Commit(commit)) => self.pick(Pick { section: Section::Commit, key: commit.hash }, cx),
             ("enter" | "space", ListRow::Head { section: Section::Staged, .. }) => self.all(true, cx),
             ("enter" | "space", ListRow::Head { section: Section::Changes, count }) if !base && count > 0 => self.all(false, cx),
@@ -805,16 +877,24 @@ impl ChangesView {
         true
     }
 
+    /// Opens the file in its tab's Changes view, against the base the list compares with.
+    fn open_file(&mut self, change: &Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(snap) = &self.snap else { return };
+        let mut args = json!({ "path": format!("{}/{}", snap.root, change.path), "on": self.place.on.clone().unwrap_or_default(), "changes": true });
+        if snap.base_ref.is_some() {
+            args["base"] = json!(snap.diff_base);
+        }
+        let _ = self.app.update(cx, |app, cx| app.run("file.open", args, window, cx));
+    }
+
     fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         self.armed = None;
         self.note = None;
         if self.open.as_ref() == Some(&pick) {
             self.open = None;
-            self.closed = true;
             self.diff.clear();
         } else {
             self.open = Some(pick);
-            self.closed = false;
             self.diff.clear();
             self.load_open(cx);
         }
@@ -1044,7 +1124,6 @@ impl ChangesView {
 
     fn file_row(&self, section: Section, change: &Change, cursor_at: usize, on_cursor: bool, cx: &mut Context<Self>) -> AnyElement {
         let pick = Pick { section, key: change.path.clone() };
-        let selected = self.open.as_ref() == Some(&pick);
         let armed = self.armed.as_ref() == Some(&pick);
         let base = self.snap.as_ref().is_some_and(|s| s.base_ref.is_some());
         let (dir, name) = match change.path.rsplit_once('/') {
@@ -1052,7 +1131,7 @@ impl ChangesView {
             None => (String::new(), change.path.clone()),
         };
         let id = SharedString::from(format!("change-{section:?}-{}", change.path));
-        let (for_click, for_stage, for_discard) = (pick.clone(), change.clone(), change.clone());
+        let (for_open, for_stage, for_discard) = (change.clone(), change.clone(), change.clone());
         let hovered = self.hover.as_ref() == Some(&pick);
         let show_actions = !base && (hovered || armed || on_cursor);
         let for_hover = pick.clone();
@@ -1099,7 +1178,6 @@ impl ChangesView {
             .rounded(r(7.0))
             .cursor_pointer()
             .text_size(z(13.0))
-            .when(selected, |d| d.bg(c("selected")))
             .hover(|s| s.bg(c("hover")))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
@@ -1112,7 +1190,7 @@ impl ChangesView {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.cursor = cursor_at;
                 this.focus.focus(window, cx);
-                this.pick(for_click.clone(), cx)
+                this.open_file(&for_open, window, cx)
             }))
             .child(icon(FILE, 14.0, graphic("muted")))
             .child(div().id(SharedString::from(format!("change-name-{}", change.path))).flex_none().max_w(relative(0.6)).truncate().text_color(c("foreground")).tooltip(tip(name.to_string())).child(name))
@@ -1181,20 +1259,7 @@ impl ChangesView {
     }
 
     fn diff_row(&self, i: usize) -> AnyElement {
-        let Some(row) = self.diff.get(i) else { return div().into_any_element() };
-        let tint = |name: &str| Hsla { a: 0.14, ..c(name) };
-        let base = div().w_full().h(z(DIFF_ROW_H)).flex_none().flex().items_center().whitespace_nowrap();
-        match row.kind {
-            '@' => base.px(z(12.0)).bg(c("raised")).text_color(tone("muted")).child(row.text.clone()).into_any_element(),
-            'm' => base.px(z(12.0)).text_color(tone("muted")).child(row.text.clone()).into_any_element(),
-            kind => base
-                .gap(z(10.0))
-                .when(kind == '+', |d| d.bg(tint("ansi2")))
-                .when(kind == '-', |d| d.bg(tint("ansi1")))
-                .child(div().w(z(36.0)).flex_none().text_right().text_color(tone("muted")).child(row.number.map(|n| n.to_string()).unwrap_or_default()))
-                .child(div().flex_1().child(row.text.clone()))
-                .into_any_element(),
-        }
+        self.diff.get(i).map_or_else(|| div().into_any_element(), diff_line)
     }
 
     fn git_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -1388,8 +1453,8 @@ impl Render for ChangesView {
             .when(snap.is_some(), |d| {
                 d.child(
                     div().id("changes-list-focus").track_focus(&self.focus).flex_1().min_h(z(96.0)).p(z(6.0))
-                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                        if this.press(e.keystroke.key.as_str(), cx) {
+                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                        if this.press(e.keystroke.key.as_str(), window, cx) {
                             cx.stop_propagation();
                         }
                     })).child(
@@ -1421,6 +1486,7 @@ mod tests {
     use super::{
         Change, Commit, DiffRow, Failure, ListRow, Section, Snapshot, base_files, can_commit, classify_rev_parse, commit_steps, diff_rows, diff_width, discard_args, group_order, list_rows, load_status, merge_base,
         parse_commits, parse_counts, parse_numstat, parse_status, patch_lines, push_args, split_status, unstage_args, untab, Git,
+        Side, SplitRow, file_diff, split_rows,
     };
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -1464,6 +1530,37 @@ mod tests {
         assert_eq!(numbers, [('@', None), (' ', Some(20)), ('-', Some(11)), ('+', Some(21)), ('+', Some(22))]);
         assert!(diff_width(&rows) >= 300.0);
         assert_eq!(diff_rows(&["diff --git a/x b/x".to_owned()]), vec![DiffRow { kind: 'm', number: None, text: "diff --git a/x b/x".into() }]);
+    }
+
+    #[test]
+    fn side_by_side_pairs_removed_lines_with_the_added_ones_after_them() {
+        let rows = diff_rows(&["@@ -10,3 +10,2 @@", " a", "-b", "-c", "+B", " d"].map(String::from));
+        let s = |number: u32, kind: char, text: &str| Some(Side { number, kind, text: text.into() });
+        assert_eq!(split_rows(&rows), vec![
+            SplitRow::Full(rows[0].clone()),
+            SplitRow::Pair(s(10, ' ', "a"), s(10, ' ', "a")),
+            SplitRow::Pair(s(11, '-', "b"), s(11, '+', "B")),
+            SplitRow::Pair(s(12, '-', "c"), None),
+            SplitRow::Pair(s(13, ' ', "d"), s(12, ' ', "d")),
+        ]);
+    }
+
+    #[test]
+    fn one_file_diffs_against_head_or_as_all_new_and_outside_a_repository_fails() {
+        let dir = repo("file-diff");
+        let a = dir.join("a.txt");
+        let a = a.to_str().unwrap();
+        assert_eq!(file_diff(a, None, None), Ok(vec![]));
+        std::fs::write(dir.join("a.txt"), "uno\nnuevo\n").unwrap();
+        assert!(file_diff(a, None, None).unwrap().iter().any(|l| l == "+nuevo"));
+        std::fs::write(dir.join("c.txt"), "tres\n").unwrap();
+        assert!(file_diff(dir.join("c.txt").to_str().unwrap(), None, None).unwrap()[0].starts_with("@@ -0,0 +1,"));
+        let outside = crate::test_tmp().join(format!("sunna-no-repo-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("x.txt"), "x\n").unwrap();
+        assert!(file_diff(outside.join("x.txt").to_str().unwrap(), None, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

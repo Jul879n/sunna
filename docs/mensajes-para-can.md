@@ -384,3 +384,17 @@ Qué cambia: (a) programs.json admite `resume_id` (Claude: `["--resume"]`); mien
 1. ¿La app actúa sobre esto? Sí: cambia qué comando relanza la app y cómo se dibuja la tira de pestañas. 2. ¿Solo la app lo ve? Sí: la recuperación ocurre al arrancar, sin mods mirando. 3. ¿Los mods no pueden hacerlo bien? Correcto: un mod no controla el relanzamiento ni la tira nativa.
 
 Límites: verificado con pruebas Rust (886 en verde); `~/.claude/sessions/<pid>.json` es un archivo interno no documentado de Claude Code; sin verificar en pantalla ni en Linux.
+
+## 36. Aviso: ⌘+clic en una ruta abre el archivo en Sunna, imágenes en la pestaña y vista Cambios del archivo como Orca (núcleo: `src/links.rs`, `src/terminal.rs`, `src/window.rs`, `src/window/editor.rs`, `src/window/changes.rs`, `src/commands.rs`)
+
+Qué cambia: (a) ⌘+clic (Ctrl+clic) sobre una ruta de archivo que imprimió un terminal la abre en una pestaña de Sunna (`file.open`, en su línea si trae `:N`); carpetas y URLs siguen abriéndose con el sistema; (b) las imágenes locales (png, jpg, gif, webp, bmp, tiff, ico) se ven en la pestaña; PDF y otros binarios muestran el aviso de siempre; (c) comando nuevo `editor.changes {pane?, on?, base?}`: la pestaña de un archivo alterna entre su texto y su diff contra git (HEAD o `base`), unificado o lado a lado (clave `shared()` nueva `editor.diff_split`), con Anterior/Siguiente entre bloques; (d) `file.open` acepta `changes` y `base`; (e) clic (o Enter) en un archivo del panel Cambios abre su pestaña en modo Cambios; el diff dentro del panel queda solo para commits.
+
+1. ¿La app actúa sobre esto? Sí: cambia qué abre un ⌘+clic y qué muestra la pestaña de un archivo. 2. ¿Solo la app lo ve? Sí: el clic en el terminal y el estado del editor nativo no pasan por ningún mod. 3. ¿Los mods no pueden hacerlo bien? Correcto: un mod no ve el clic sobre el texto del terminal ni dibuja dentro del editor nativo.
+
+| Límite | Por qué |
+|---|---|
+| El diff compara el archivo guardado, no lo que no se ha guardado | no hay crate de diff; git compara archivos. Un aviso lo explica |
+| Archivo de STAGED muestra HEAD contra disco (staged y no staged juntos) | igual que el modo Cambios de Orca |
+| Imágenes de otra máquina muestran «binario» | `img()` lee rutas locales |
+
+Verificado con pruebas Rust (`links::`, `editor::`, `changes::`, `file_editor_flow`); sin verificar en pantalla ni en Linux.

@@ -93,6 +93,12 @@ pub fn is_markdown(path: &str) -> bool {
     matches!(language_for(path).as_str(), "md")
 }
 
+/// A picture the window can draw (gpui's ImageFormat): shown instead of text.
+pub fn is_image(path: &str) -> bool {
+    let ext = file_name(path).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "ico"))
+}
+
 /// The file's name, for a tab.
 pub fn file_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path)
@@ -257,6 +263,15 @@ mod tests {
         let dir = crate::test_tmp().join(format!("sunna-editor-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn pictures_are_known_by_extension() {
+        assert!(is_image("/a/B.PNG"));
+        assert!(is_image("x.webp"));
+        assert!(!is_image("x.svg"));
+        assert!(!is_image("x.pdf"));
+        assert!(!is_image("Makefile"));
     }
 
     #[test]

@@ -53,6 +53,8 @@ and save.
 
 ```sh
 sunna do file.open --path src/main.rs --line 40
+sunna do file.open --path src/main.rs --changes true   # its diff against HEAD (add --base main for another commit)
+sunna do editor.changes               # the focused file: switch between its text and its diff
 sunna do editor.save                  # the focused file; fails if the disk changed under it (add --force true to overwrite)
 ```
 

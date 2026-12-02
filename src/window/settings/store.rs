@@ -112,6 +112,7 @@ pub fn shared_default(key: &str) -> Value {
         "editor.font_size" => json!(12),
         "editor.line_numbers" | "editor.folding" => json!(true),
         "editor.wrap" => json!(false),
+        "editor.diff_split" => json!(false),
         _ => Value::Null,
     }
 }
