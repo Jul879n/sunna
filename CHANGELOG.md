@@ -1,5 +1,10 @@
 # Sunna changelog
 
+## [0.1.24] - 2026-12-02
+
+### New
+- Each tab resumes its own claude conversation, and tabs shrink with a scroll indicator when many are open.
+
 ## [0.1.23] - 2026-12-01
 
 ### New
