@@ -543,6 +543,8 @@ pub struct AppWindow {
     save_close: Option<crate::editor::SaveThen>,
     /// Lines to show once an editor pane has read its file.
     editor_goto: HashMap<String, usize>,
+    /// Editor panes to show in their Changes view once made: the base to compare with.
+    editor_changes: HashMap<String, Option<String>>,
     /// Checks open files against the disk now and then.
     editor_poll: Option<Task<()>>,
     /// The Files and Changes panels, once a layout block asks for them (native.rs).
@@ -657,6 +659,7 @@ impl AppWindow {
             editors: HashMap::new(),
             save_close: None,
             editor_goto: HashMap::new(),
+            editor_changes: HashMap::new(),
             editor_poll: None,
             side: Default::default(),
         };
@@ -1603,6 +1606,14 @@ impl AppWindow {
             let (block, addr) = (id.clone(), address.clone());
             let sub = cx.subscribe_in(&view, window, move |this, _, ev: &TerminalEvent, window, cx| match ev {
                 TerminalEvent::Peek(address) => this.peek_terminal(address, window, cx),
+                TerminalEvent::OpenFile { path, line } => {
+                    // A path the terminal printed exists on this computer (links::resolve checks it).
+                    let mut args = json!({ "path": path.to_string_lossy(), "on": "" });
+                    if let Some(line) = line {
+                        args["line"] = json!(line);
+                    }
+                    this.run("file.open", args, window, cx)
+                }
                 TerminalEvent::TitleChanged => this.publish(cx),
                 TerminalEvent::ScrollChanged => {
                     mods::panes_scrolled();
@@ -3316,7 +3327,7 @@ impl AppWindow {
     fn dispatch(&mut self, name: &str, a: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) {
         let active_ctx = self.model.active_tab().map(|c| c.id.clone());
         match name {
-            "file.open" | "editor.save" | "editor.save_close" | "editor.preview" | "editor.reload" | "editor.goto" => self.editor_command(name, a, person, window, cx),
+            "file.open" | "editor.save" | "editor.save_close" | "editor.preview" | "editor.changes" | "editor.reload" | "editor.goto" => self.editor_command(name, a, person, window, cx),
             // ---- spaces
             "space.new" => {
                 let Some(focus) = Self::focus(a) else { return self.fail("space.new focus is true or false") };
@@ -7582,6 +7593,38 @@ mod tests {
         let missing = run("file.open", json!({ "path": "nope.txt" }), false, cx);
         let pane = missing["pane"].as_str().unwrap().to_owned();
         assert!(probe(&pane, cx).unwrap().failed.is_some_and(|m| m.contains("nope.txt")));
+
+        // A new tab can open straight in its Changes view.
+        std::fs::write(dir.join("fresh.rs"), "x\n").unwrap();
+        let made = run("file.open", json!({ "path": "fresh.rs", "changes": true }), false, cx);
+        let fresh = made["pane"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        assert!(probe(&fresh, cx).unwrap().diff.is_some());
+
+        // Outside a git repository the Changes view says so; again: the text is back.
+        let made = run("file.open", json!({ "path": "notes.rs" }), false, cx);
+        let notes = made["pane"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let shown = run("editor.changes", json!({ "pane": notes }), false, cx);
+        assert_eq!(shown["changes"].as_bool(), Some(true), "{shown}");
+        cx.executor().run_until_parked();
+        assert_eq!(probe(&notes, cx).unwrap().diff, Some("error"));
+        run("editor.changes", json!({ "pane": notes }), false, cx);
+        assert_eq!(probe(&notes, cx).unwrap().diff, None);
+
+        // A picture is drawn, not read as text; a missing one says so.
+        let mut dot = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut dot, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[255, 0, 0, 255]).unwrap();
+        }
+        std::fs::write(dir.join("dot.png"), dot).unwrap();
+        let made = run("file.open", json!({ "path": "dot.png" }), false, cx);
+        let pane = made["pane"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        assert!(probe(&pane, cx).unwrap().image);
+        let made = run("file.open", json!({ "path": "nope.png" }), false, cx);
+        let pane = made["pane"].as_str().unwrap().to_owned();
+        let p = probe(&pane, cx).unwrap();
+        assert!(!p.image && p.failed.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

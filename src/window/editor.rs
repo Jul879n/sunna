@@ -5,6 +5,7 @@
 //! keeps its state (`editor.rs` is the pure part: reading, conflicts, dirty).
 
 use super::*;
+use super::changes::{DIFF_ROW_H, DiffRow, SplitRow, diff_line, diff_rows, diff_width, split_rows};
 use crate::editor::{self, Disk, Doc, LoadError, Saved};
 use gpui_base::input::{Editor, EditorState, InputBase, InputEvent, Position};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,12 +41,52 @@ enum Phase {
     Loading,
     Failed(String),
     Ready,
+    /// A picture on this computer: drawn, never read as text.
+    Image,
 }
 
 enum Note {
     /// The file changed (its text now) or was deleted (None) since it was read.
     Conflict(Option<String>),
     Error(String),
+}
+
+/// The Changes view of a file: its diff against git, read in the background.
+struct Changes {
+    base: Option<String>,
+    /// None while git runs.
+    rows: Option<Result<Vec<DiffRow>, String>>,
+    split: Vec<SplitRow>,
+    width: f32,
+    /// Which hunk the Previous/Next buttons are on.
+    hunk: usize,
+    scroll: UniformListScrollHandle,
+    generation: u64,
+}
+
+/// Side by side (Settings key `editor.diff_split`) or inline.
+fn diff_split() -> bool {
+    mods::shared("editor.diff_split").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// A row of the side-by-side diff: headers across, else the old line beside the new one.
+fn split_line(row: &SplitRow) -> AnyElement {
+    let (left, right) = match row {
+        SplitRow::Full(r) => return diff_line(r),
+        SplitRow::Pair(l, r) => (l, r),
+    };
+    let half = |side: &Option<super::changes::Side>| {
+        let d = div().w(relative(0.5)).h_full().flex().items_center().gap(settings::z(10.0)).overflow_hidden().whitespace_nowrap();
+        match side {
+            None => d.bg(c("raised")),
+            Some(s) => d
+                .when(s.kind == '+', |d| d.bg(Hsla { a: 0.14, ..c("ansi2") }))
+                .when(s.kind == '-', |d| d.bg(Hsla { a: 0.14, ..c("ansi1") }))
+                .child(div().w(settings::z(36.0)).flex_none().text_right().text_color(tone("muted")).child(s.number.to_string()))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(s.text.clone())),
+        }
+    };
+    div().flex().w_full().h(settings::z(DIFF_ROW_H)).flex_none().child(half(left)).child(half(right)).into_any_element()
 }
 
 pub struct EditorPane {
@@ -61,12 +102,14 @@ pub struct EditorPane {
     /// Bumped by each read, so an old one that finishes late is ignored.
     generation: u64,
     look: Look,
+    /// The Changes view, when it's shown instead of the text.
+    changes: Option<Changes>,
     _sub: Option<Subscription>,
 }
 
 impl EditorPane {
     fn new(path: String, on: Option<String>) -> EditorPane {
-        EditorPane { path, on, phase: Phase::Loading, state: None, doc: None, dirty: false, preview: false, note: None, saving: false, generation: 0, look: look(), _sub: None }
+        EditorPane { path, on, phase: Phase::Loading, state: None, doc: None, dirty: false, preview: false, note: None, saving: false, generation: 0, look: look(), changes: None, _sub: None }
     }
 
     fn readonly(&self) -> bool {
@@ -233,8 +276,12 @@ impl AppWindow {
             }
             self.editors.insert(pane.clone(), EditorPane::new(file, on));
             self.read_editor(&pane, window, cx);
+            if let Some(base) = self.editor_changes.remove(&pane) {
+                self.set_changes(&pane, true, base, window, cx);
+            }
         }
         self.editor_goto.retain(|id, _| self.editors.contains_key(id));
+        self.editor_changes.retain(|id, _| self.editors.contains_key(id));
         self.count_unsaved();
         if !self.editors.is_empty() && self.editor_poll.is_none() {
             self.editor_poll = Some(cx.spawn(async move |this, cx| {
@@ -296,14 +343,79 @@ impl AppWindow {
         e.dirty = false;
         e.note = None;
         state.update(cx, |s, cx| s.set_value(shown, window, cx));
+        let changes = e.changes.is_some();
         self.count_unsaved();
         self.publish(cx);
+        if changes {
+            self.load_changes(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the file's Changes view (against `base`, default HEAD) or its text again.
+    fn set_changes(&mut self, pane: &str, on: bool, base: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.editors.get_mut(pane) else { return };
+        if on {
+            e.preview = false;
+            e.changes = Some(Changes { base, rows: None, split: vec![], width: 0.0, hunk: 0, scroll: UniformListScrollHandle::new(), generation: 0 });
+            self.load_changes(pane, window, cx);
+        } else {
+            e.changes = None;
+            if let Some(s) = &e.state {
+                s.focus_handle(cx).focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks git for the file's diff in the background.
+    fn load_changes(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.editors.get_mut(pane) else { return };
+        let Some(ch) = e.changes.as_mut() else { return };
+        ch.generation += 1;
+        ch.rows = None;
+        let (gen_, path, on, base, pane) = (ch.generation, e.path.clone(), e.on.clone(), ch.base.clone(), pane.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { super::changes::file_diff(&path, on.as_deref(), base.as_deref()) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(ch) = this.editors.get_mut(&pane).and_then(|e| e.changes.as_mut()).filter(|c| c.generation == gen_) else { return };
+                let rows = result.map(|l| diff_rows(&l));
+                if let Ok(r) = &rows {
+                    ch.split = split_rows(r);
+                    ch.width = diff_width(r);
+                }
+                ch.rows = Some(rows);
+                ch.hunk = 0;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Moves the diff to the previous (-1) or next (+1) hunk.
+    fn step_hunk(&mut self, pane: &str, by: isize, cx: &mut Context<Self>) {
+        let Some(ch) = self.editors.get_mut(pane).and_then(|e| e.changes.as_mut()) else { return };
+        let heads: Vec<usize> = if diff_split() {
+            ch.split.iter().enumerate().filter(|(_, r)| matches!(r, SplitRow::Full(d) if d.kind == '@')).map(|(i, _)| i).collect()
+        } else {
+            ch.rows.as_ref().and_then(|r| r.as_ref().ok()).map(|r| r.iter().enumerate().filter(|(_, d)| d.kind == '@').map(|(i, _)| i).collect()).unwrap_or_default()
+        };
+        if heads.is_empty() {
+            return;
+        }
+        ch.hunk = (ch.hunk as isize + by).clamp(0, heads.len() as isize - 1) as usize;
+        ch.scroll.scroll_to_item(heads[ch.hunk], ScrollStrategy::Top);
         cx.notify();
     }
 
     /// Reads the file in the background and shows it.
     fn read_editor(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.editors.get_mut(id) else { return };
+        if e.on.is_none() && editor::is_image(&e.path) {
+            e.phase = if std::path::Path::new(&e.path).is_file() { Phase::Image } else { Phase::Failed(LoadError::Missing.message(&e.path)) };
+            cx.notify();
+            return;
+        }
         e.generation += 1;
         let (gen_, path, on, id) = (e.generation, e.path.clone(), e.on.clone(), id.to_owned());
         cx.spawn_in(window, async move |this, cx| {
@@ -411,12 +523,23 @@ impl AppWindow {
 
     // ---- commands -----------------------------------------------------------
 
-    /// `file.open`, `editor.save`, `editor.preview`, `editor.reload`, `editor.goto`.
+    /// `file.open`, `editor.save`, `editor.preview`, `editor.changes`, `editor.reload`, `editor.goto`.
     pub(super) fn editor_command(&mut self, name: &str, a: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) {
         if name == "file.open" {
             let Some(path) = Self::arg(a, "path") else { return self.fail("file.open needs path") };
             let line = a.get("line").and_then(Value::as_u64).map(|l| l as usize);
             let r = self.open_file(path, line, Self::owned(a, "on"), Self::owned(a, "space"), Self::focus(a).unwrap_or(true), window, cx);
+            if a.get("changes").and_then(Value::as_bool) == Some(true)
+                && let Some(pane) = r.as_ref().ok().and_then(|m| m.get("pane")).and_then(Value::as_str).map(str::to_owned)
+            {
+                let base = Self::owned(a, "base");
+                if self.editors.contains_key(&pane) {
+                    self.set_changes(&pane, true, base, window, cx);
+                } else {
+                    // A tab just made: its editor comes with the next sync.
+                    self.editor_changes.insert(pane, base);
+                }
+            }
             return self.answer(r);
         }
         if name == "editor.save_close" {
@@ -446,6 +569,15 @@ impl AppWindow {
                     s.focus_handle(cx).focus(window, cx);
                 }
                 cx.notify();
+            }
+            "editor.changes" => {
+                let Some(e) = self.editors.get(&pane) else { return };
+                if matches!(e.phase, Phase::Image) {
+                    return self.fail("a picture has no text diff");
+                }
+                let on = a.get("on").and_then(Value::as_bool).unwrap_or(e.changes.is_none());
+                self.set_changes(&pane, on, Self::owned(a, "base"), window, cx);
+                self.answer(Ok(json!({ "pane": pane, "changes": on })));
             }
             "editor.reload" => {
                 let Some(e) = self.editors.get(&pane) else { return };
@@ -586,6 +718,9 @@ impl AppWindow {
                     // Typing during the write keeps its mark.
                     e.dirty = doc.dirty(&state.read(cx).value());
                 }
+                if e.changes.is_some() {
+                    self.load_changes(pane, window, cx);
+                }
             }
             Saved::Conflict(disk) => e.note = Some(Note::Conflict(disk)),
             Saved::Failed(error) => e.note = Some(Note::Error(error)),
@@ -605,6 +740,44 @@ impl AppWindow {
     /// The editor pane whose text holds the keyboard.
     pub(super) fn focused_editor(&self, window: &Window, cx: &App) -> Option<String> {
         self.editors.iter().find(|(_, e)| e.state.as_ref().is_some_and(|s| s.focus_handle(cx).is_focused(window))).map(|(id, _)| id.clone())
+    }
+
+    /// The Changes view: the diff inline or side by side, or why there's none.
+    fn render_changes(&self, id: &str, dirty: bool, ch: &Changes, cx: &mut Context<Self>) -> AnyElement {
+        let centered = |text: String| div().size_full().flex().items_center().justify_center().p(px(24.0)).text_sm().text_color(tone("dim")).child(text).into_any_element();
+        let list: AnyElement = match &ch.rows {
+            None => centered(crate::i18n::t("rs.editor.diff_loading")),
+            Some(Err(e)) => centered(e.clone()),
+            Some(Ok(rows)) if rows.is_empty() => centered(crate::i18n::tf("rs.editor.no_changes", &[("base", ch.base.as_deref().unwrap_or("HEAD"))])),
+            Some(Ok(rows)) => {
+                let pane = id.to_owned();
+                let font = settings::get().font_family.clone();
+                let text = div().size_full().font_family(font).text_size(settings::z(12.0));
+                if diff_split() {
+                    let rows = uniform_list(SharedString::from(format!("editor-diff-{id}")), ch.split.len(), cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                        let split = this.editors.get(&pane).and_then(|e| e.changes.as_ref()).map(|c| &c.split);
+                        range.map(|i| split.and_then(|s| s.get(i)).map_or_else(|| div().into_any_element(), split_line)).collect::<Vec<_>>()
+                    }));
+                    text.child(rows.track_scroll(&ch.scroll).size_full()).into_any_element()
+                } else {
+                    let rows = uniform_list(SharedString::from(format!("editor-diff-{id}")), rows.len(), cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                        let all = this.editors.get(&pane).and_then(|e| e.changes.as_ref()).and_then(|c| c.rows.as_ref()).and_then(|r| r.as_ref().ok());
+                        range.map(|i| all.and_then(|r| r.get(i)).map_or_else(|| div().into_any_element(), diff_line)).collect::<Vec<_>>()
+                    }));
+                    text.child(
+                        div().id(SharedString::from(format!("editor-diff-x-{id}"))).size_full().overflow_x_scroll().child(div().min_w(px(ch.width)).w_full().h_full().child(rows.track_scroll(&ch.scroll).size_full())),
+                    )
+                    .into_any_element()
+                }
+            }
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(dirty, |d| d.child(div().flex_none().px(px(12.0)).pb(px(6.0)).text_xs().text_color(tone("dim")).child(crate::i18n::t("rs.editor.diff_unsaved"))))
+            .child(div().flex_1().min_h_0().child(list))
+            .into_any_element()
     }
 
     pub(super) fn render_editor(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -653,7 +826,22 @@ impl AppWindow {
         if e.readonly() {
             bar = bar.child(div().flex_none().text_xs().text_color(tone("muted")).child(crate::i18n::t("rs.editor.read_only")));
         }
-        if md && ready {
+        if matches!(e.phase, Phase::Ready | Phase::Failed(_)) {
+            let (p, label) = (pane.clone(), crate::i18n::t(if e.changes.is_some() { "rs.editor.edit" } else { "rs.editor.changes" }));
+            bar = bar.child(button("changes", label, false, Rc::new(move |this, window, cx| this.run("editor.changes", json!({ "pane": p }), window, cx)), cx));
+        }
+        if e.changes.is_some() {
+            let split = diff_split();
+            let label = crate::i18n::t(if split { "rs.editor.diff_inline" } else { "rs.editor.diff_split" });
+            bar = bar.child(button("diff-split", label, false, Rc::new(move |_, _, cx| {
+                mods::set_shared("editor.diff_split".into(), json!(!split));
+                cx.notify();
+            }), cx));
+            let (p1, p2) = (pane.clone(), pane.clone());
+            bar = bar.child(button("diff-prev", crate::i18n::t("rs.editor.diff_prev"), false, Rc::new(move |this, _, cx| this.step_hunk(&p1, -1, cx)), cx));
+            bar = bar.child(button("diff-next", crate::i18n::t("rs.editor.diff_next"), false, Rc::new(move |this, _, cx| this.step_hunk(&p2, 1, cx)), cx));
+        }
+        if md && ready && e.changes.is_none() {
             let (p1, label) = (pane.clone(), if e.preview { crate::i18n::t("rs.editor.edit") } else { crate::i18n::t("rs.editor.preview") });
             bar = bar.child(button("preview", label, false, Rc::new(move |this, window, cx| this.run("editor.preview", json!({ "pane": p1 }), window, cx)), cx));
         }
@@ -690,7 +878,9 @@ impl AppWindow {
                 .child(div().flex_1().min_w_0().child(message))
                 .children(actions)
         });
-        let body: AnyElement = match (&e.phase, &e.state) {
+        let body: AnyElement = if let Some(ch) = &e.changes {
+            self.render_changes(id, e.dirty, ch, cx)
+        } else { match (&e.phase, &e.state) {
             (Phase::Ready, Some(state)) if e.preview => {
                 let source = state.read(cx).value();
                 div()
@@ -716,9 +906,17 @@ impl AppWindow {
                     .child(Editor::new(state))
                     .into_any_element()
             }
+            (Phase::Image, _) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(16.0))
+                .child(img(PathBuf::from(&e.path)).max_w_full().max_h_full().object_fit(ObjectFit::Contain))
+                .into_any_element(),
             (Phase::Failed(message), _) => div().size_full().flex().items_center().justify_center().p(px(24.0)).text_sm().text_color(tone("dim")).child(message.clone()).into_any_element(),
             _ => div().size_full().flex().items_center().justify_center().text_sm().text_color(tone("dim")).child(crate::i18n::t("rs.editor.loading")).into_any_element(),
-        };
+        } };
         let click = pane.clone();
         div()
             .id(SharedString::from(format!("editor-{id}")))
@@ -754,6 +952,9 @@ pub(super) struct Probe {
     pub dirty: bool,
     pub text: Option<String>,
     pub note: &'static str,
+    pub image: bool,
+    /// The Changes view: None when the text shows; "loading", "error", "empty" or "rows".
+    pub diff: Option<&'static str>,
 }
 
 #[cfg(test)]
@@ -773,6 +974,13 @@ impl AppWindow {
                 Some(Note::Conflict(_)) => "conflict",
                 Some(Note::Error(_)) => "error",
             },
+            image: matches!(e.phase, Phase::Image),
+            diff: e.changes.as_ref().map(|c| match &c.rows {
+                None => "loading",
+                Some(Err(_)) => "error",
+                Some(Ok(r)) if r.is_empty() => "empty",
+                Some(Ok(_)) => "rows",
+            }),
         })
     }
 

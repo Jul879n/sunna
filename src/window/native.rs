@@ -413,7 +413,8 @@ impl AppWindow {
             self.side.files = Some(cx.new(|cx| super::files::FilesView::new(app, cx)));
         }
         if changes && self.side.changes.is_none() {
-            self.side.changes = Some(cx.new(|cx| super::changes::ChangesView::new(window, cx)));
+            let app = cx.weak_entity();
+            self.side.changes = Some(cx.new(|cx| super::changes::ChangesView::new(app, window, cx)));
         }
         if search && self.side.search.is_none() {
             let app = cx.weak_entity();

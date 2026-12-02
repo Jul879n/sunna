@@ -921,8 +921,8 @@ The main ones:
   Other unreachable machines don't offer this.
 - Window: `window.minimize`, `window.maximize` (or back), `window.close {confirmed?}`.
 - macOS: `app.quit {confirmed?}`, `app.hide`, `app.hide_others`, `app.show_all`.
-- Files (the editor, below): `file.open {path, line?, on?, space?, focus?}`, `file.goto` (Go to file; again: closes it),
-  `editor.save {pane?, force?}`, `editor.preview {pane?, on?}`,
+- Files (the editor, below): `file.open {path, line?, on?, space?, focus?, changes?, base?}`, `file.goto` (Go to file; again: closes it),
+  `editor.save {pane?, force?}`, `editor.preview {pane?, on?}`, `editor.changes {pane?, on?, base?}`,
   `editor.reload {pane?, confirmed?}`, `editor.goto {line, pane?}`,
   `editor.save_close {then, panes?}`.
 
@@ -937,8 +937,15 @@ per file.
   `line` (1 is the first) puts the cursor there; `on` is the machine the file is
   on (default: the shown space's machine; `""`: this computer). The Files panel
   (click or double click, by `files.open`), a Search result, a bot's SOUL.md and a
-  file dropped on the window (where no terminal takes it) all run it. Folders are
-  not files.
+  file dropped on the window (where no terminal takes it) all run it, and so does
+  ⌘+click (Ctrl+click) on a file path a terminal printed (`path:42` opens on line
+  42; folders and URLs still open in the system's app). Folders are not files.
+  `changes: true` opens it in its Changes view (`editor.changes`), against `base`
+  when given; a click on a file in the Changes panel does that.
+- `editor.changes {pane?, on?, base?}` switches a file between its text and its
+  Changes view: the saved file's diff against git (`base`, default HEAD), inline
+  or side by side (the bar's button, `shared()` key `editor.diff_split`), with
+  Previous/Next to jump between hunks. Unsaved edits aren't in the diff.
 - An editor pane is a mod pane named `editor` with `props: { file, on? }`, so
   `tab.new {mod: "editor", props: {file: "/path/a.rs"}}` and
   `pane.split {direction, mod: "editor", props: {file}}` (a file beside a
@@ -975,10 +982,12 @@ per file.
   extra?: {label, command} }` still gets it (unless you keep your own `confirm`
   mod folder); Enter runs `extra` when there is one, else `command`.
 - Files on another machine open read only (the local API can't write there).
-  A file that is binary, not UTF-8 or over 1 MiB shows why it isn't opened. Line
+  Pictures on this computer (png, jpg, gif, webp, bmp, tiff, ico) are shown; any
+  other file that is binary, not UTF-8 or over 1 MiB shows why it isn't opened. Line
   ends of Windows files (all `\r\n`) are kept on save.
 - Settings > Editor (`shared()` keys `editor.font_size`, `editor.line_numbers`,
-  `editor.folding`, `editor.wrap`) applies to every open file at once.
+  `editor.folding`, `editor.wrap`) applies to every open file at once;
+  `editor.diff_split` (side by side) is what the Changes view's button sets.
 
 When the user runs a command without a required name (a key, a click), Sunna
 asks them. **You never get a dialog**: pass every required argument, or the

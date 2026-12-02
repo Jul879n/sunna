@@ -103,11 +103,25 @@ pub fn hsla(c: Rgb) -> Hsla {
 #[derive(Clone, Debug, PartialEq)]
 enum LinkTarget {
     External(links::Target),
+    /// A file on this computer, and the line the link names: opens in the editor.
+    File(PathBuf, Option<usize>),
     Terminal(String),
+}
+
+impl LinkTarget {
+    /// Files open in the editor; folders and URLs in the system's app.
+    fn of(link: links::Target, text: &str) -> Self {
+        match link {
+            links::Target::File(p) if p.is_file() => LinkTarget::File(p, links::line_of(text)),
+            link => LinkTarget::External(link),
+        }
+    }
 }
 
 pub enum TerminalEvent {
     Peek(String),
+    /// ⌘+click on a file path: open it in the editor.
+    OpenFile { path: PathBuf, line: Option<usize> },
     TitleChanged,
     SelectionChanged,
     /// History scroll position changed enough for mods that watch `panes().scroll`.
@@ -1215,7 +1229,7 @@ impl TerminalView {
                 && let Some(link) = links::resolve(&text[range.clone()], self.cwd.as_deref())
                 && (!joined || matches!(link, links::Target::File(_)))
             {
-                target = Some(LinkTarget::External(link));
+                target = Some(LinkTarget::of(link, &text[range.clone()]));
                 return Some(range);
             }
             if joined {
@@ -1227,7 +1241,7 @@ impl TerminalView {
             Some(range)
         })?;
         // OSC 8 links bypass text detection.
-        let target = target.or_else(|| links::resolve(&hit.target, self.cwd.as_deref()).map(LinkTarget::External))?;
+        let target = target.or_else(|| links::resolve(&hit.target, self.cwd.as_deref()).map(|l| LinkTarget::of(l, &hit.target)))?;
         Some((target, hit.spans))
     }
 
@@ -2600,6 +2614,7 @@ impl Render for TerminalView {
                 {
                     match target {
                         LinkTarget::External(target) => links::open(&target),
+                        LinkTarget::File(path, line) => cx.emit(TerminalEvent::OpenFile { path, line }),
                         LinkTarget::Terminal(address) => cx.emit(TerminalEvent::Peek(address)),
                     }
                     return;
