@@ -1022,7 +1022,8 @@ What's about the user, never a look:
   `app.keep_awake {mode?}` too. Not on Windows.
 - `resume_agents`: `true` (default). When Sunna finds an agent's terminal lost
   (reboot, core crash), it starts the agent again with its `resume` arguments
-  from programs.json. `false` leaves the shell alone.
+  from programs.json (Claude Code: `--resume <its own conversation>`, so each
+  tab gets its conversation back). `false` leaves the shell alone.
 - `yolo`: `{ "enabled": true, "agents": { "claude": false } }`. Agents started by
   Sunna get the flag that drops their permission prompts (`yolo` in
   programs.json); `agents` overrides it per programs.json key. On by default.
@@ -1203,7 +1204,9 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   `yolo`: flags that drop the agent's permission prompts, added to `run`
   while settings.json `yolo` allows it. `resume`: arguments added to `run` to
   pick up the agent's last conversation in the folder (`["--continue"]`);
-  without it the agent isn't resumed. `knownAgents()` returns `base` (the
+  without it the agent isn't resumed. `resume_id`: arguments that open one
+  given conversation, followed by its id (Claude Code: `["--resume"]`, id read
+  from `~/.claude/sessions/<pid>.json`); used instead of `resume` when the id is known. `knownAgents()` returns `base` (the
   plain `run`) and `yolo` too.
   Codex starts as `codex --no-daemon`: a shared Codex daemon would make later
   sessions use the first terminal's identity and stop with it.

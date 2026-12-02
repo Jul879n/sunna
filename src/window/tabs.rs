@@ -449,7 +449,10 @@ impl AppWindow {
             .id(SharedString::from(format!("tab-{id}")))
             .flex()
             .items_center()
-            .flex_none()
+            // Like Orca: a fixed width that shrinks down to a minimum as tabs pile up.
+            .flex_initial()
+            .w(z(220.0))
+            .min_w(z(120.0))
             .h(z(29.0))
             .px(z(10.0))
             .gap(z(7.0))
@@ -490,7 +493,7 @@ impl AppWindow {
                     el.child(img(path).size(z(14.0)).flex_none())
                 }
             })
-            .child(div().id("tab-name").max_w(z(170.0)).truncate().tooltip(native::tip(name.to_string())).child(name))
+            .child(div().id("tab-name").flex_1().min_w(px(0.0)).truncate().tooltip(native::tip(name.to_string())).child(name))
             // A file edited in this tab and not saved.
             .when(dirty, |el| el.child(div().size(z(7.0)).flex_none().rounded(r(4.0)).bg(c("accent"))))
             .when(status == Some("working"), |el| {
@@ -614,16 +617,33 @@ impl AppWindow {
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| this.tab_wheel(ev, window, cx)))
             .child(
                 div()
-                    .id("tab-scroll")
-                    .flex()
+                    .relative()
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
-                    .items_center()
-                    .gap(z(3.0))
-                    .overflow_x_scroll()
-                    .track_scroll(&scroll)
-                    .children(items),
+                    .child(
+                        div()
+                            .id("tab-scroll")
+                            .flex()
+                            .size_full()
+                            .min_w(px(0.0))
+                            .items_center()
+                            .gap(z(3.0))
+                            .overflow_x_scroll()
+                            .track_scroll(&scroll)
+                            .children(items),
+                    )
+                    // Last frame's layout; scrolling re-renders, so the thumb follows.
+                    .when_some(
+                        thumb(f32::from(scroll.bounds().size.width), f32::from(scroll.max_offset().x), f32::from(scroll.offset().x)),
+                        |el, (left, width)| {
+                            el.child(
+                                div().absolute().bottom(px(1.0)).left(px(0.0)).w_full().h(px(2.0)).bg(c("border")).child(
+                                    div().absolute().top(px(0.0)).left(px(left)).w(px(width)).h_full().rounded(px(1.0)).bg(c("muted")),
+                                ),
+                            )
+                        },
+                    ),
             )
             .child(self.tab_button("tab-new", cx, |this, window, cx| this.open_new_menu(window, cx)).tooltip(native::tip(i18n::t("menu.new_tab"))).child("+"))
             .children(buttons)
@@ -636,12 +656,30 @@ impl AppWindow {
     }
 }
 
+/// Where the tab strip's scroll thumb goes: (left, width) in px, None when everything fits.
+fn thumb(view: f32, max: f32, offset: f32) -> Option<(f32, f32)> {
+    if max <= 0.5 || view <= 0.0 {
+        return None;
+    }
+    let width = (view * view / (view + max)).max(24.0).min(view);
+    Some(((-offset / max).clamp(0.0, 1.0) * (view - width), width))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::thumb;
     use super::{BTreeMap, CYCLE_MS, Lead, PanelOut, PanelSync, Step, Swipe, clean, parse_panels, recent_step, tab_label};
 
     fn claude(title: &str) -> Lead {
         Lead { program: Some("Claude Code".into()), key: "claude".into(), agent: true, title: title.into(), terminal: String::new() }
+    }
+
+    #[test]
+    fn the_scroll_thumb_shows_only_when_tabs_overflow() {
+        assert_eq!(thumb(800.0, 0.0, 0.0), None);
+        assert_eq!(thumb(800.0, 800.0, 0.0), Some((0.0, 400.0)));
+        assert_eq!(thumb(800.0, 800.0, -800.0), Some((400.0, 400.0)));
+        assert_eq!(thumb(800.0, 100000.0, 0.0).unwrap().1, 24.0);
     }
 
     #[test]
